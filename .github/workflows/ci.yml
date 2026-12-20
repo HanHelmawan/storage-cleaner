@@ -17,6 +17,12 @@ jobs:
         with:
           go-version-file: storagecleaner/go.mod
 
+      - name: Ensure frontend/dist exists for go:embed
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path frontend/dist | Out-Null
+          New-Item -ItemType File -Force -Path frontend/dist/.gitkeep | Out-Null
+
       - name: go vet
         run: go vet ./...
 
