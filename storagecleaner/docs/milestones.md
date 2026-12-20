@@ -1,0 +1,179 @@
+# Milestones — Storage Cleaner Pro (Windows)
+
+Dokumen kerja untuk mengerjakan `prd.md` dan `design.md` secara bertahap di Antigravity. Kerjakan **berurutan**. Jangan mulai milestone berikutnya sebelum **Gerbang lulus** milestone sekarang terpenuhi.
+
+## Cara memakai
+
+1. Satu milestone = satu cabang Git (`m1-scanner`, `m2-dasbor`, ...). Gabungkan ke `main` hanya setelah gerbang lulus, lalu beri tag (`m1-done`, ...).
+2. Untuk tiap milestone: minta agent membuat **rencana dulu** → Anda tinjau → baru eksekusi → jalankan test sendiri → commit.
+3. Di Antigravity, pilih pengaturan yang **meminta persetujuan sebelum menjalankan perintah terminal**, setidaknya sampai M3 selesai.
+4. Catat pengukuran di tabel bagian akhir setiap kali sebuah milestone selesai.
+
+**Definisi selesai (berlaku untuk semua):** `go vet ./...` bersih, `go test ./...` lulus, tidak ada pengujian penghapusan pada data nyata, perubahan di-commit, dan catatan pengukuran terisi.
+
+Ukuran usaha: **S** kecil, **M** sedang, **L** besar.
+
+---
+
+## M0 — Fondasi proyek (S)
+
+**Tujuan:** lingkungan sehat dan kerangka proyek siap, belum ada fitur.
+
+**Tugas**
+- [ ] Pasang Go (≥ 1.26) dan Git; atur `GOPATH` dan `GOCACHE` ke drive D:.
+- [ ] `wails3 setup`, `wails3 doctor` bersih; buat proyek `wails3 init -n storagecleaner -t vanilla` (sesuaikan nama template dengan dokumentasi Wails jika berbeda).
+- [ ] Jalankan `wails3 dev`: jendela tampil.
+- [ ] Buat `docs/` (isi `prd.md`, `design.md`, `milestones.md`) dan letakkan `AGENTS.md` di akar.
+- [ ] Buat struktur folder sesuai `design.md` bagian 4, termasuk `reference/legacy-powershell/`, `cmd/scancli/`, `tools/gentestdata/`.
+- [ ] Salin `BersihDisk-GUI.ps1` dan `DiskCleaner.ps1` ke `reference/legacy-powershell/` (lihat catatan di bawah).
+- [ ] Buat `.gitignore` (build, `testdata/`, `*.log`), repositori GitHub, dan `.github/workflows/ci.yml` (`windows-latest`: setup-go, `go vet`, `go test`).
+- [ ] Pin versi Wails persis di `go.mod`.
+
+**Prompt Antigravity (setelah kerangka jalan)**
+> Baca `AGENTS.md`, `docs/prd.md`, dan `docs/design.md`. Kerjakan M0 saja: buat struktur folder pada design bagian 4 dengan file `doc.go` kosong per paket, dan buat `.github/workflows/ci.yml` untuk `windows-latest` yang menjalankan `go vet ./...` dan `go test ./...`. Jangan membuat fitur. Tampilkan rencana dulu.
+
+**Gerbang lulus**
+- `wails3 doctor` bersih, `wails3 dev` menampilkan jendela.
+- CI hijau pada commit pertama.
+- `reference/` ada dan tidak ikut dikompilasi.
+
+---
+
+## M1 — Scanner, rules, guard, mode uji (L)
+
+**Tujuan:** inti aplikasi bekerja **tanpa GUI**, aman, dan terbukti lebih cepat dari PowerShell.
+
+**Tugas**
+- [ ] `internal/model`: tipe `Item`, `DriveInfo`, `ScanProgress`, `CleanReport` (design bagian 5).
+- [ ] `internal/rules`: pemuat `rules.json` (embed), ekspansi variabel lingkungan, buang path yang tidak ada. Ekspansi menerima peta lingkungan sehingga bisa memakai **profil virtual** di mode uji.
+- [ ] `rules/rules.json`: diturunkan dari `Get-SafeDefs` (lihat `reference/`). **Tinjau manual setiap baris.**
+- [ ] `internal/safety`: guard (daftar terlarang, pengecualian, normalisasi path) + **mode `--test-root`**. Test tabel dengan **≥ 50 kasus**, termasuk `..\`, huruf besar/kecil, path relatif, `C:\Windows\Temp` (boleh) vs `C:\Windows\System32` (terlarang), akar profil, dan path di luar test-root.
+- [ ] `internal/scanner`: walker paralel, agregat folder, top-N (min-heap), kategori, deteksi Hidden, lewati reparse point/izin/file cloud, `context` untuk batal, progres ter-throttle, prioritas thread rendah.
+- [ ] `tools/gentestdata`: pembuat data uji (design bagian 14.1).
+- [ ] `cmd/scancli`: jalankan scan dari terminal, cetak ringkasan dan waktu.
+- [ ] Benchmark: bandingkan dengan script PowerShell pada folder yang sama (baca-saja).
+
+**Prompt Antigravity**
+> Kerjakan M1 saja. Langkah 1: `internal/model` dan `internal/safety` beserta test tabel ≥ 50 kasus. Langkah 2: `internal/rules` dan `rules/rules.json` dengan membaca fungsi `Get-SafeDefs`, `Test-Blocked`, dan `Get-ProtectedStatic` di `reference/legacy-powershell/BersihDisk-GUI.ps1`; daftar semua path yang Anda ubah, tambah, atau buang. Langkah 3: `internal/scanner` sesuai design bagian 7. Langkah 4: `cmd/scancli` dan `tools/gentestdata`. Jangan menjalankan skrip di `reference/`. Berhenti setelah tiap langkah dan tunggu saya.
+
+**Gerbang lulus**
+- Semua test guard lulus; path di luar `--test-root` ditolak.
+- Scan `testdata/` memberi hasil yang sesuai dengan isi generator (jumlah, ukuran, flag Hidden).
+- Batal merespons **< 1 detik**; tidak ada goroutine tersisa (diuji dengan test).
+- Scan baca-saja pada satu folder nyata (misalnya proyek di D:) selesai tanpa error; **waktu dan RAM puncak dicatat** dan dibandingkan dengan PowerShell.
+- Tidak ada lintasan ganda pada disk (hanya satu walker untuk deep scan).
+
+**Catatan:** inilah milestone yang membuktikan masalah "scan tidak pernah selesai" teratasi. Jika benchmark mengecewakan, perbaiki di sini sebelum lanjut.
+
+---
+
+## M2 — Dasbor dengan data nyata (M)
+
+**Tujuan:** tampilan mengikuti mockup, terhubung ke core, UI tidak membeku.
+
+**Tugas**
+- [ ] `internal/winsys/drives_windows.go`: daftar drive fixed, kapasitas, sisa.
+- [ ] `appservice.go`: `ListDrives`, `StartScan`, `CancelScan`, `GetResults`, `OpenInExplorer`; event `scan:progress`, `scan:items`, `scan:done`.
+- [ ] Frontend: `tokens.css`, tata letak sidebar/header, kartu drive (ambang Aman/Waspada/Kritis), donut SVG + legenda, tabel file terbesar, bilah aksi (tombol hapus masih **dinonaktifkan**), bar progres + tombol Batal.
+- [ ] Banner "MODE UJI" saat `--test-root` aktif.
+- [ ] Format ukuran dan "terakhir diubah" di `format.js`.
+
+**Prompt Antigravity**
+> Kerjakan M2 saja. Buat `ListDrives` dan event scan, lalu UI dasbor mengikuti design bagian 11 dan mockup `docs/mockup.png`. Semua tombol hapus nonaktif. Tanpa pustaka chart: donut dari SVG. Pastikan UI tidak membeku saat scan dan progres dikirim maksimal ~10 kali per detik.
+
+**Gerbang lulus**
+- FR-01 sampai FR-04 berfungsi dengan data nyata (baca-saja) maupun `--test-root`.
+- UI tetap responsif saat deep scan; tombol Batal bekerja.
+- **Pengukuran:** RAM idle dan RAM puncak scan di Task Manager (target NFR-01/02), waktu buka aplikasi, ukuran `.exe`.
+
+---
+
+## M3 — Pembersihan yang aman (L)
+
+**Tujuan:** fitur hapus bekerja dengan semua pengaman, hanya diuji di lingkungan terkunci.
+
+**Tugas**
+- [ ] `internal/winsys`: pemeriksaan proses berjalan, Recycle Bin (`SHFileOperation`/`IFileOperation`), kosongkan Recycle Bin.
+- [ ] `internal/cleaner`: `PreviewClean` dan `RunClean`; terima **ID**, bukan path; validasi ulang dengan guard saat eksekusi; simulasi; file terkunci dilewati dan dilaporkan; laporan akhir.
+- [ ] `internal/store`: log aksi (`cleaner.log`).
+- [ ] Frontend: layar **Tinjau**, konfirmasi, progres pembersihan, ringkasan hasil; tombol hapus permanen butuh konfirmasi eksplisit.
+- [ ] Simulasi **aktif secara default**.
+- [ ] Test integrasi di `testdata/` untuk semua kriteria penerimaan di `prd.md` bagian 11.
+
+**Prompt Antigravity**
+> Kerjakan M3 saja. Buat `internal/cleaner` dengan `PreviewClean`/`RunClean` yang menerima ID item, memanggil guard saat eksekusi, mendukung simulasi dan Recycle Bin. Tulis test integrasi di `testdata/` dengan `--test-root` untuk: simulasi tidak mengubah apa pun, ID tak dikenal ditolak, path terlindungi ditolak walau dikirim manual, file terkunci dilewati. Jangan menguji pada data nyata.
+
+**Gerbang lulus**
+- Semua kriteria penerimaan inti di `prd.md` bagian 11 lulus otomatis di CI.
+- Simulasi menghasilkan laporan tanpa mengubah file.
+- **Percobaan data nyata bertahap (manual, sekali):** (1) simulasi pada data nyata; (2) satu target pulih-otomatis, misalnya cache npm/pip, dengan mode Recycle Bin; (3) pastikan item bisa dipulihkan dari Recycle Bin. Hapus permanen tidak diuji pada data nyata.
+
+**Catatan:** ini milestone paling berisiko. Jangan buru-buru.
+
+---
+
+## M4 — Pengalaman pemula & riwayat (M)
+
+**Tujuan:** orang awam bisa membersihkan tanpa bimbingan.
+
+**Tugas**
+- [ ] **Pembersihan Cerdas:** alur 3 langkah (Pindai → Tinjau → Bersihkan), hanya item Aman terpilih otomatis.
+- [ ] Penjelasan awam ("Apa ini? Aman dihapus?") untuk setiap target di `rules.json` (bahasa sederhana).
+- [ ] Mode Lanjutan (scan mendalam, ambang manual, hapus permanen).
+- [ ] Onboarding maksimal 3 layar; pesan error yang jelas dan solutif.
+- [ ] Riwayat (`history.json`), pengaturan (`settings.json`), cache scan terakhir (`lastscan.json`) agar dasbor terbuka instan.
+- [ ] Pencarian Ctrl+K pada hasil (P1).
+
+**Prompt Antigravity**
+> Kerjakan M4 saja: alur Pembersihan Cerdas, penjelasan awam, Mode Lanjutan, onboarding, riwayat, dan pengaturan sesuai design bagian 11 dan 12. Teks UI dalam bahasa Indonesia sederhana tanpa jargon. Jangan mengubah `internal/safety` kecuali ada test baru.
+
+**Gerbang lulus**
+- FR-30 sampai FR-34 dan FR-40/41 berfungsi.
+- **Uji pengguna:** minimal 2-3 orang non-teknis menyelesaikan Pembersihan Cerdas tanpa bantuan; catat bagian yang membingungkan dan perbaiki.
+- Pengukuran NFR diperbarui.
+
+---
+
+## M5 — Rilis (M)
+
+**Tujuan:** aplikasi bisa dibagikan dan dijalankan di laptop lain.
+
+**Tugas**
+- [ ] `wails3 build` → `.exe`; opsional `wails3 package` untuk installer.
+- [ ] Pesan jelas bila WebView2 tidak tersedia.
+- [ ] Uji `.exe` di **Windows Sandbox** (jika edisi mendukung) dan di akun pengguna biasa; uji di laptop lain bila ada.
+- [ ] Uji tanpa hak Administrator; uji pada disk hampir penuh.
+- [ ] Periksa peringatan SmartScreen/antivirus; pertimbangkan code signing.
+- [ ] README (cara pakai, batasan, apa yang dihapus dan tidak), versi `v1.0.0`, tag.
+- [ ] Pengukuran akhir NFR dibandingkan target di `prd.md`.
+
+**Gerbang lulus**
+- `.exe` berjalan di Windows bersih tanpa alat developer.
+- Semua FR P0 lulus; NFR dicatat apa adanya, dan target yang meleset dicatat sebagai pekerjaan lanjutan.
+- Tidak ada temuan keselamatan terbuka di `internal/safety`.
+
+---
+
+## Setelah v1.0 (backlog)
+
+- **v1.1:** elevasi UAC untuk Temp Windows/WER, kosongkan Recycle Bin, riwayat lengkap, pencarian.
+- **v2.0:** deteksi duplikat, pembacaan MFT, pembersihan komponen sistem lewat mekanisme resmi Windows (DISM, Storage Sense), penjadwalan pengingat.
+
+---
+
+## Tabel pengukuran (isi di setiap milestone)
+
+| Milestone | Waktu quick scan | Waktu deep scan (folder uji) | RAM idle | RAM puncak scan | Ukuran `.exe` | Catatan |
+|---|---|---|---|---|---|---|
+| M1 | | | – | | – | bandingkan dengan PowerShell |
+| M2 | | | | | | |
+| M3 | | | | | | |
+| M4 | | | | | | |
+| M5 | | | | | | |
+
+## Catatan tentang folder `reference/legacy-powershell/`
+
+- Isi hanya `BersihDisk-GUI.ps1` dan `DiskCleaner.ps1`. `.bat` dan skrip pembuat shortcut tidak dibutuhkan.
+- **Jangan dijalankan** selama pengembangan: skrip itu menghapus file sungguhan.
+- Jangan minta agent "mengonversi" seluruh file. Tunjuk fungsi tertentu (lihat tabel pemetaan di `design.md` bagian 16) dan minta ia mendaftar semua perbedaan perilaku.
+- Hapus folder ini setelah M3 selesai dan Anda yakin semua perilaku penting sudah tercakup.

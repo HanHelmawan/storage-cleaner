@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=My Product
+Comment=A storagecleaner application
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/storagecleaner.exe %u
+Terminal=false
+Type=Application
+Icon=storagecleaner.exe
+Categories=Utility;
+StartupWMClass=storagecleaner.exe
+
+ 
