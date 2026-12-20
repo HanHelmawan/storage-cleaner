@@ -20,14 +20,14 @@ Ukuran usaha: **S** kecil, **M** sedang, **L** besar.
 **Tujuan:** lingkungan sehat dan kerangka proyek siap, belum ada fitur.
 
 **Tugas**
-- [ ] Pasang Go (≥ 1.26) dan Git; atur `GOPATH` dan `GOCACHE` ke drive D:.
-- [ ] `wails3 setup`, `wails3 doctor` bersih; buat proyek `wails3 init -n storagecleaner -t vanilla` (sesuaikan nama template dengan dokumentasi Wails jika berbeda).
-- [ ] Jalankan `wails3 dev`: jendela tampil.
-- [ ] Buat `docs/` (isi `prd.md`, `design.md`, `milestones.md`) dan letakkan `AGENTS.md` di akar.
-- [ ] Buat struktur folder sesuai `design.md` bagian 4, termasuk `reference/legacy-powershell/`, `cmd/scancli/`, `tools/gentestdata/`.
-- [ ] Salin `BersihDisk-GUI.ps1` dan `DiskCleaner.ps1` ke `reference/legacy-powershell/` (lihat catatan di bawah).
-- [ ] Buat `.gitignore` (build, `testdata/`, `*.log`), repositori GitHub, dan `.github/workflows/ci.yml` (`windows-latest`: setup-go, `go vet`, `go test`).
-- [ ] Pin versi Wails persis di `go.mod`.
+- [ ] Pasang Go (≥ 1.26) dan Git; atur `GOPATH` dan `GOCACHE` ke drive D:. *(Go `1.27.5` & Git sudah terpasang; `GOPATH` & `GOCACHE` masih di `C:\Users\raiha\...`, belum dipindah ke `D:`.)*
+- [x] `wails3 setup`, `wails3 doctor` bersih; buat proyek `wails3 init -n storagecleaner -t vanilla` (sesuaikan nama template dengan dokumentasi Wails jika berbeda).
+- [ ] Jalankan `wails3 dev`: jendela tampil. *(`wails3 task build` lulus; tinggal konfirmasi visual jendela `wails3 dev` secara lokal.)*
+- [x] Buat `docs/` (isi `prd.md`, `design.md`, `milestones.md`) dan letakkan `AGENTS.md` di akar.
+- [x] Buat struktur folder sesuai `design.md` bagian 4, termasuk `reference/legacy-powershell/`, `cmd/scancli/`, `tools/gentestdata/`.
+- [x] Salin `BersihDisk-GUI.ps1` dan `DiskCleaner.ps1` ke `reference/legacy-powershell/` (lihat catatan di bawah).
+- [x] Buat `.gitignore` (build, `testdata/`, `*.log`), repositori GitHub, dan `.github/workflows/ci.yml` (`windows-latest`: setup-go, `go vet`, `go test`).
+- [x] Pin versi Wails persis di `go.mod`.
 
 **Prompt Antigravity (setelah kerangka jalan)**
 > Baca `AGENTS.md`, `docs/prd.md`, dan `docs/design.md`. Kerjakan M0 saja: buat struktur folder pada design bagian 4 dengan file `doc.go` kosong per paket, dan buat `.github/workflows/ci.yml` untuk `windows-latest` yang menjalankan `go vet ./...` dan `go test ./...`. Jangan membuat fitur. Tampilkan rencana dulu.
