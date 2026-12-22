@@ -2,7 +2,7 @@
  * Main application entry point
  */
 
-import { call, on, emit } from "./api.js";
+import { call, on } from "./api.js";
 import { formatSize, formatDate, formatPercent } from "./format.js";
 
 // State
@@ -120,10 +120,19 @@ function createDriveCard(drive) {
  * Handle scan progress event
  */
 function onScanProgress(event) {
-  if (event.Percentage !== undefined) {
-    document.getElementById("progress-bar").style.width = event.Percentage + "%";
-    document.getElementById("progress-percent").textContent = event.Percentage + "%";
+  const bar = document.getElementById("progress-bar");
+  const percentEl = document.getElementById("progress-percent");
+
+  if (typeof event.Percentage === "number" && event.Percentage >= 0) {
+    bar.classList.remove("indeterminate");
+    bar.style.width = event.Percentage + "%";
+    percentEl.textContent = event.Percentage + "%";
+  } else {
+    // Persentase belum bisa dihitung (mis. mode uji): tampilkan animasi.
+    bar.classList.add("indeterminate");
+    percentEl.textContent = "";
   }
+
   if (event.FilesScanned !== undefined) {
     document.getElementById("progress-text").textContent =
       `Memindai... ${event.FilesScanned} file`;
@@ -138,7 +147,14 @@ function onScanItems(event) {
 
   state.scanResults.push(...event.Items);
 
-  // Update category stats
+  // Batasi memori: simpan hanya 1000 item terbesar.
+  const MAX_RESULTS = 1000;
+  if (state.scanResults.length > MAX_RESULTS) {
+    state.scanResults.sort((a, b) => (b.SizeBytes || 0) - (a.SizeBytes || 0));
+    state.scanResults.length = MAX_RESULTS;
+  }
+
+  // Update category stats (dari semua item yang diterima)
   event.Items.forEach((item) => {
     const cat = item.Category || "other";
     if (!state.categoryStats[cat]) {
@@ -153,6 +169,12 @@ function onScanItems(event) {
 
   // Update donut
   renderDonut();
+
+  // Update halaman File Besar jika sedang dibuka
+  const largePage = document.getElementById("page-large");
+  if (largePage && largePage.style.display !== "none") {
+    renderLargeFilesTable();
+  }
 }
 
 /**
@@ -163,6 +185,7 @@ function onScanDone(event) {
 
   // Hide progress bar
   document.getElementById("scan-progress-container").style.display = "none";
+  document.getElementById("progress-bar").classList.remove("indeterminate");
 
   if (event.Cancelled) {
     alert("🛑 Pemindaian dibatalkan");
@@ -176,6 +199,19 @@ function onScanDone(event) {
 
   // Re-enable rescan button
   document.getElementById("rescan-btn").disabled = false;
+}
+
+/**
+ * Escape text sebelum dimasukkan ke innerHTML.
+ * Nama/path file berasal dari disk dan tidak boleh dipercaya sebagai HTML.
+ */
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 /**
@@ -193,16 +229,17 @@ function renderFilesTable() {
 
   top10.forEach((item) => {
     const row = document.createElement("tr");
+    const id = escapeHtml(item.ID);
     row.innerHTML = `
-      <td><input type="checkbox" class="file-checkbox" data-id="${item.ID}" /></td>
+      <td><input type="checkbox" class="file-checkbox" data-id="${id}" ${state.selectedItems.has(item.ID) ? "checked" : ""} /></td>
       <td>
-        <div class="file-name">${item.Name}</div>
-        <div class="file-path">${item.Path}</div>
+        <div class="file-name">${escapeHtml(item.Name)}</div>
+        <div class="file-path">${escapeHtml(item.Path)}</div>
       </td>
       <td>${formatDate(item.LastModUnix)}</td>
       <td class="file-size">${formatSize(item.SizeBytes)}</td>
       <td class="file-actions">
-        <button class="icon-btn" title="Buka">📂</button>
+        <button class="icon-btn open-explorer-btn" data-id="${id}" title="Buka">📂</button>
       </td>
     `;
     tbody.appendChild(row);
@@ -212,6 +249,23 @@ function renderFilesTable() {
   document.querySelectorAll(".file-checkbox").forEach((cb) => {
     cb.addEventListener("change", onFileCheckboxChange);
   });
+
+  // Add explorer button listeners
+  document.querySelectorAll(".open-explorer-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openInExplorer(btn.dataset.id));
+  });
+}
+
+/**
+ * Buka item di Explorer (UI hanya mengirim ID)
+ */
+async function openInExplorer(itemId) {
+  try {
+    await call("OpenInExplorer", itemId);
+  } catch (err) {
+    console.error("OpenInExplorer failed:", err);
+    alert("Gagal membuka Explorer: " + err);
+  }
 }
 
 /**
@@ -224,10 +278,12 @@ function renderDonut() {
   svg.innerHTML = "";
   legend.innerHTML = "";
 
-  const categories = Object.entries(state.categoryStats);
+  const categories = Object.entries(state.categoryStats).sort(
+    (a, b) => b[1].size - a[1].size
+  );
   if (categories.length === 0) return;
 
-  const total = categories.reduce((sum, [_, data]) => sum + data.size, 0);
+  const total = categories.reduce((sum, [, data]) => sum + data.size, 0);
   if (total === 0) return;
 
   const colors = {
@@ -238,32 +294,51 @@ function renderDonut() {
     other: "#8b5cf6",
   };
 
+  const labels = {
+    video: "Video/Media",
+    app: "Aplikasi/Game",
+    doc: "Dokumen",
+    cache: "Cache/Temp",
+    other: "Lainnya",
+  };
+
   let currentAngle = -90; // Start at top
 
   categories.forEach(([category, data]) => {
     const percentage = (data.size / total) * 100;
     const sliceAngle = (percentage / 100) * 360;
 
-    // Draw donut slice
     const startAngle = currentAngle;
     const endAngle = startAngle + sliceAngle;
-    const slice = createDonutSlice(125, 125, 80, 50, startAngle, endAngle);
+    const color = colors[category] || colors.other;
 
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", slice);
-    path.setAttribute("fill", colors[category] || colors.other);
-    path.setAttribute("stroke", "white");
-    path.setAttribute("stroke-width", "2");
-    svg.appendChild(path);
+    // Satu arc SVG tidak bisa menggambar lingkaran penuh (start == end);
+    // pecah menjadi dua setengah lingkaran.
+    const segments =
+      sliceAngle >= 359.999
+        ? [
+            [startAngle, startAngle + 180],
+            [startAngle + 180, startAngle + 360],
+          ]
+        : [[startAngle, endAngle]];
+
+    segments.forEach(([s, e]) => {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", createDonutSlice(125, 125, 80, 50, s, e));
+      path.setAttribute("fill", color);
+      path.setAttribute("stroke", "white");
+      path.setAttribute("stroke-width", "2");
+      svg.appendChild(path);
+    });
 
     // Add legend item
     const legendItem = document.createElement("div");
     legendItem.className = "legend-item";
     legendItem.innerHTML = `
-      <div class="legend-color" style="background-color: ${colors[category] || colors.other}"></div>
+      <div class="legend-color" style="background-color: ${color}"></div>
       <div class="legend-label">
-        <span>${category}</span>
-        <span class="legend-value">${formatSize(data.size)}</span>
+        <span>${labels[category] || category}</span>
+        <span class="legend-value">${formatSize(data.size)} (${percentage.toFixed(1)}%)</span>
       </div>
     `;
     legend.appendChild(legendItem);
@@ -408,16 +483,17 @@ function renderLargeFilesTable() {
 
   top20.forEach((item) => {
     const row = document.createElement("tr");
+    const id = escapeHtml(item.ID);
     row.innerHTML = `
-      <td><input type="checkbox" class="file-checkbox-large" data-id="${item.ID}" /></td>
+      <td><input type="checkbox" class="file-checkbox-large" data-id="${id}" ${state.selectedItems.has(item.ID) ? "checked" : ""} /></td>
       <td>
-        <div class="file-name">${item.Name}</div>
-        <div class="file-path">${item.Path}</div>
+        <div class="file-name">${escapeHtml(item.Name)}</div>
+        <div class="file-path">${escapeHtml(item.Path)}</div>
       </td>
       <td>${formatDate(item.LastModUnix)}</td>
       <td class="file-size">${formatSize(item.SizeBytes)}</td>
       <td class="file-actions">
-        <button class="icon-btn" title="Buka">📂</button>
+        <button class="icon-btn open-explorer-btn" data-id="${id}" title="Buka">📂</button>
       </td>
     `;
     tbody.appendChild(row);
@@ -426,6 +502,11 @@ function renderLargeFilesTable() {
   // Add checkbox listeners
   document.querySelectorAll(".file-checkbox-large").forEach((cb) => {
     cb.addEventListener("change", onFileCheckboxChange);
+  });
+
+  // Add explorer button listeners
+  document.querySelectorAll(".open-explorer-btn").forEach((btn) => {
+    btn.addEventListener("click", () => openInExplorer(btn.dataset.id));
   });
 }
 
@@ -481,12 +562,17 @@ async function startScan() {
   state.selectedItems.clear();
 
   // Show progress bar
+  const progressBar = document.getElementById("progress-bar");
+  progressBar.classList.remove("indeterminate");
+  progressBar.style.width = "0%";
+  document.getElementById("progress-percent").textContent = "0%";
+  document.getElementById("progress-text").textContent = "Memindai...";
   document.getElementById("scan-progress-container").style.display = "flex";
   document.getElementById("rescan-btn").disabled = true;
 
   try {
     const opts = {
-      Drive: "C",
+      Drive: state.drives[0]?.Letter || "C",
       PhaseQuick: false,
       PhaseDeep: true,
       TopNCount: 500,

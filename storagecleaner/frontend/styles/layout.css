@@ -210,6 +210,24 @@
   transition: width var(--transition-normal);
 }
 
+/* Progres tanpa persentase pasti (mis. mode uji) */
+.progress-bar.indeterminate {
+  width: 30% !important;
+  animation: progress-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes progress-indeterminate {
+  0% {
+    margin-left: 0;
+  }
+  50% {
+    margin-left: 70%;
+  }
+  100% {
+    margin-left: 0;
+  }
+}
+
 /* Action bar */
 .action-bar {
   position: sticky;

@@ -1,5 +1,13 @@
 /* Design tokens - colors, typography, spacing */
 
+@font-face {
+  font-family: "Inter";
+  src: url("/Inter-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   /* Colors */
   --color-bg: #f4f6f5;

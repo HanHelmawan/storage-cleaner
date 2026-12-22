@@ -8,7 +8,7 @@
  * @returns {string} Formatted size with unit
  */
 export function formatSize(bytes) {
-  if (bytes === 0) return "0 B";
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   
   const units = ["B", "KB", "MB", "GB", "TB"];
   const index = Math.floor(Math.log(bytes) / Math.log(1024));
