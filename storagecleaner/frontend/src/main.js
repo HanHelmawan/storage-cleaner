@@ -345,20 +345,128 @@ function updateActionBar() {
 }
 
 /**
+ * Switch page
+ */
+function switchPage(page) {
+  // Hide all pages
+  document.querySelectorAll(".page-content").forEach((p) => {
+    p.style.display = "none";
+  });
+
+  // Show selected page
+  const pageEl = document.getElementById(`page-${page}`);
+  if (pageEl) {
+    pageEl.style.display = "block";
+  }
+
+  // Update nav active state
+  document.querySelectorAll(".nav-item").forEach((link) => {
+    if (link.dataset.page === page) {
+      link.classList.add("active");
+    } else {
+      link.classList.remove("active");
+    }
+  });
+
+  // Update header title
+  const titles = {
+    dashboard: "Dasbor Penyimpanan",
+    explore: "Jelajah File",
+    large: "File Besar",
+  };
+  document.getElementById("page-title").textContent = titles[page] || "Storage Cleaner";
+  document.getElementById("page-desc").textContent =
+    page === "dashboard"
+      ? "Lihat penggunaan disk dan hapus file sampah"
+      : page === "explore"
+        ? "Jelajahi file per kategori"
+        : "File dan folder dengan ukuran terbesar";
+
+  // Update table if large files
+  if (page === "large") {
+    renderLargeFilesTable();
+  }
+}
+
+/**
+ * Render large files table (top 20)
+ */
+function renderLargeFilesTable() {
+  const tbody = document.getElementById("large-files-tbody");
+  tbody.innerHTML = "";
+
+  // Sort by size, limit to 20
+  const sorted = [...state.scanResults].sort(
+    (a, b) => (b.SizeBytes || 0) - (a.SizeBytes || 0)
+  );
+  const top20 = sorted.slice(0, 20);
+
+  if (top20.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="5" class="text-muted">Lakukan pindai untuk melihat file besar</td></tr>';
+    return;
+  }
+
+  top20.forEach((item) => {
+    const row = document.createElement("tr");
+    row.innerHTML = `
+      <td><input type="checkbox" class="file-checkbox-large" data-id="${item.ID}" /></td>
+      <td>
+        <div class="file-name">${item.Name}</div>
+        <div class="file-path">${item.Path}</div>
+      </td>
+      <td>${formatDate(item.LastModUnix)}</td>
+      <td class="file-size">${formatSize(item.SizeBytes)}</td>
+      <td class="file-actions">
+        <button class="icon-btn" title="Buka">📂</button>
+      </td>
+    `;
+    tbody.appendChild(row);
+  });
+
+  // Add checkbox listeners
+  document.querySelectorAll(".file-checkbox-large").forEach((cb) => {
+    cb.addEventListener("change", onFileCheckboxChange);
+  });
+}
+
+/**
  * Setup event listeners
  */
 function setupEventListeners() {
+  // Page navigation
+  document.querySelectorAll(".nav-item").forEach((link) => {
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      const page = link.dataset.page;
+      switchPage(page);
+    });
+  });
+
   document.getElementById("rescan-btn").addEventListener("click", startScan);
   document.getElementById("cancel-scan-btn").addEventListener(
     "click",
     cancelScan
   );
-  document.getElementById("select-all").addEventListener("change", (e) => {
-    document.querySelectorAll(".file-checkbox").forEach((cb) => {
-      cb.checked = e.target.checked;
-      cb.dispatchEvent(new Event("change"));
+
+  const selectAll = document.getElementById("select-all");
+  if (selectAll) {
+    selectAll.addEventListener("change", (e) => {
+      document.querySelectorAll(".file-checkbox").forEach((cb) => {
+        cb.checked = e.target.checked;
+        cb.dispatchEvent(new Event("change"));
+      });
     });
-  });
+  }
+
+  const selectAllLarge = document.getElementById("select-all-large");
+  if (selectAllLarge) {
+    selectAllLarge.addEventListener("change", (e) => {
+      document.querySelectorAll(".file-checkbox-large").forEach((cb) => {
+        cb.checked = e.target.checked;
+        cb.dispatchEvent(new Event("change"));
+      });
+    });
+  }
 }
 
 /**

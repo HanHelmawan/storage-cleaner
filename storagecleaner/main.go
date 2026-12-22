@@ -53,7 +53,7 @@ func main() {
 	})
 
 	// Create a new window
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:  "Storage Cleaner",
 		Width:  1400,
 		Height: 900,
@@ -62,9 +62,13 @@ func main() {
 			Backdrop:                application.MacBackdropTranslucent,
 			TitleBar:                application.MacTitleBarHiddenInset,
 		},
-		BackgroundColour: application.NewRGB(244, 246, 245), // Light background
+		BackgroundColour: application.NewRGB(244, 246, 245),
 		URL:              "/",
 	})
+	
+	if win != nil {
+		log.Println("✅ Window created successfully")
+	}
 
 	// Keep application running for events
 	go func() {
@@ -74,10 +78,17 @@ func main() {
 	}()
 
 	// Run the application. This blocks until the application has been exited.
+	log.Println("🚀 Storage Cleaner starting...")
+	log.Printf("Test mode: %v\n", *testRoot)
+	log.Println("📋 App config created")
+	log.Println("🪟 Window created")
+	log.Println("▶️  Running app...")
+	
 	err := app.Run()
 
 	// If an error occurred while running the application, log it and exit.
 	if err != nil {
+		log.Printf("❌ Fatal error: %v\n", err)
 		log.Fatal(err)
 	}
 }
