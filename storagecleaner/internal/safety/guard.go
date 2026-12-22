@@ -85,6 +85,19 @@ func (g *Guard) Check(p string) error {
 		}
 	}
 
+	// Path exact-match yang terlarang (akar profil, dsb).
+	// Ini diblokir HANYA jika path persis sama, bukan prefix,
+	// supaya subfolder cache di dalam profil tetap boleh dibersihkan.
+	for _, exact := range exactBlockedPaths() {
+		exactNorm := normalizePath(exact)
+		if exactNorm == "" {
+			continue
+		}
+		if norm == exactNorm {
+			return fmt.Errorf("path terlindungi: %q", p)
+		}
+	}
+
 	// Daftar terlarang: prefix matching (hanya di mode normal)
 	for _, blocked := range blockedPaths() {
 		blockedNorm := normalizePath(blocked)
@@ -99,12 +112,21 @@ func (g *Guard) Check(p string) error {
 	return nil
 }
 
+// exactBlockedPaths mengembalikan path yang diblokir hanya jika persis sama
+// (bukan prefix). Dipakai untuk akar profil pengguna supaya subfolder cache tetap bisa dibersihkan.
+func exactBlockedPaths() []string {
+	return []string{
+		os.Getenv("USERPROFILE"), // Akar profil diblokir
+	}
+}
+
 // allowedPaths mengembalikan daftar pengecualian eksplisit (path yang boleh dibersihkan).
 // Ini adalah whitelist untuk daftar terlarang umum.
 func allowedPaths() []string {
 	return []string{
-		filepath.Join(os.Getenv("SystemRoot"), "Temp"),
-		filepath.Join(os.Getenv("ProgramData"), "Microsoft", "Windows", "WER"),
+		os.Getenv("TEMP"),                                           // User Temp folder
+		filepath.Join(os.Getenv("SystemRoot"), "Temp"),              // Windows Temp
+		filepath.Join(os.Getenv("ProgramData"), "Microsoft", "Windows", "WER"), // WER reports
 	}
 }
 
@@ -125,6 +147,7 @@ func blockedPaths() []string {
 		programFiles,
 		programFilesX86,
 		filepath.Join(programData, "Microsoft"),
+		// Personal folders di dalam USERPROFILE
 		filepath.Join(userHome, "Documents"),
 		filepath.Join(userHome, "Desktop"),
 		filepath.Join(userHome, "Pictures"),
@@ -135,12 +158,14 @@ func blockedPaths() []string {
 		filepath.Join(userHome, "StudioProjects"),
 		filepath.Join(userHome, ".ssh"),
 		filepath.Join(userHome, ".vscode", "extensions"),
+		// AppData folders (tapi izinkan subfolder cache)
 		filepath.Join(appData, "Code", "User"),
-		filepath.Join(localAppData, "Google", "Chrome", "User Data", "Default", "Login Data"),
-		filepath.Join(localAppData, "Microsoft", "Edge", "User Data", "Default", "Login Data"),
 		filepath.Join(appData, ".minecraft"),
 		filepath.Join(appData, ".tlauncher"),
 		filepath.Join(appData, ".local"),
+		// Chrome/Edge Login Data spesifik
+		filepath.Join(localAppData, "Google", "Chrome", "User Data", "Default", "Login Data"),
+		filepath.Join(localAppData, "Microsoft", "Edge", "User Data", "Default", "Login Data"),
 	}
 
 	// Per-drive paths (dari drive root C:\, D:\, etc.)
@@ -182,8 +207,8 @@ func blockedPaths() []string {
 		)
 	}
 
-	// Tolak akar profil pengguna (tapi izinkan subfolder tertentu)
-	blocked = append(blocked, userHome)
+	// CATATAN: userHome HANYA diblokir jika exact match (di exactBlockedPaths()),
+	// bukan prefix, supaya subfolder cache tetap bisa dibersihkan.
 
 	return blocked
 }
