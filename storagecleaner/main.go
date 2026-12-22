@@ -4,7 +4,6 @@ import (
 	"embed"
 	"flag"
 	"log"
-	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -35,9 +34,6 @@ func main() {
 	appService := NewAppService(*testRoot)
 
 	// Create a new Wails application by providing the necessary options.
-	// Variables 'Name' and 'Description' are for application metadata.
-	// 'Assets' configures the asset server with the 'FS' variable pointing to the frontend files.
-	// 'Bind' is a list of Go struct instances. The frontend has access to the methods of these instances.
 	app := application.New(application.Options{
 		Name:        "Storage Cleaner",
 		Description: "Pembersih disk aman untuk Windows",
@@ -53,42 +49,20 @@ func main() {
 	})
 
 	// Create a new window
-	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:  "Storage Cleaner",
-		Width:  1400,
-		Height: 900,
-		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 50,
-			Backdrop:                application.MacBackdropTranslucent,
-			TitleBar:                application.MacTitleBarHiddenInset,
-		},
+	app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:            "Storage Cleaner",
+		Width:            1400,
+		Height:           900,
 		BackgroundColour: application.NewRGB(244, 246, 245),
 		URL:              "/",
 	})
-	
-	if win != nil {
-		log.Println("✅ Window created successfully")
+
+	if *testRoot != "" {
+		log.Printf("MODE UJI aktif: %s", *testRoot)
 	}
 
-	// Keep application running for events
-	go func() {
-		for {
-			time.Sleep(time.Second)
-		}
-	}()
-
 	// Run the application. This blocks until the application has been exited.
-	log.Println("🚀 Storage Cleaner starting...")
-	log.Printf("Test mode: %v\n", *testRoot)
-	log.Println("📋 App config created")
-	log.Println("🪟 Window created")
-	log.Println("▶️  Running app...")
-	
-	err := app.Run()
-
-	// If an error occurred while running the application, log it and exit.
-	if err != nil {
-		log.Printf("❌ Fatal error: %v\n", err)
+	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
 }
