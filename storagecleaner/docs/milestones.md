@@ -20,7 +20,7 @@ Ukuran usaha: **S** kecil, **M** sedang, **L** besar.
 **Tujuan:** lingkungan sehat dan kerangka proyek siap, belum ada fitur.
 
 **Tugas**
-- [ ] Pasang Go (≥ 1.26) dan Git; atur `GOPATH` dan `GOCACHE` ke drive D:. *(Go `1.27.5` & Git sudah terpasang; `GOPATH` & `GOCACHE` masih di `C:\Users\raiha\...`, belum dipindah ke `D:`.)*
+- [ ] Pasang Go (≥ 1.26) dan Git; atur `GOPATH` dan `GOCACHE` ke drive D:. *(Go `1.27.5` & Git sudah terpasang; `GOPATH` & `GOCACHE` masih di `C:\Users\<user>\...`, belum dipindah ke `D:`.)*
 - [x] `wails3 setup`, `wails3 doctor` bersih; buat proyek `wails3 init -n storagecleaner -t vanilla` (sesuaikan nama template dengan dokumentasi Wails jika berbeda).
 - [ ] Jalankan `wails3 dev`: jendela tampil. *(`wails3 task build` lulus; tinggal konfirmasi visual jendela `wails3 dev` secara lokal.)*
 - [x] Buat `docs/` (isi `prd.md`, `design.md`, `milestones.md`) dan letakkan `AGENTS.md` di akar.
