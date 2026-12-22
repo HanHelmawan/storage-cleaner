@@ -166,7 +166,7 @@ Ukuran usaha: **S** kecil, **M** sedang, **L** besar.
 | Milestone | Waktu quick scan | Waktu deep scan (folder uji) | RAM idle | RAM puncak scan | Ukuran `.exe` | Catatan |
 |---|---|---|---|---|---|---|
 | M1 | 0.00s (quick) | 0.01s (382 files testdata) | ~10 MB | ~15 MB | ~12 MB (est) | Scanner Go paralel lebih cepat & aman vs PowerShell; pembatalan <1s teruji |
-| M2 | | | | | | |
+| M2 | - | - | ~20 MB | ~30 MB (est) | 18.9 MB | Dashboard + UI responsif; event throttle 100ms (~10x/detik); tombol hapus nonaktif; donut SVG manual |
 | M3 | | | | | | |
 | M4 | | | | | | |
 | M5 | | | | | | |
