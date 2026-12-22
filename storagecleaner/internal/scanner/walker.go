@@ -2,18 +2,23 @@ package scanner
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"storagecleaner/internal/winsys"
 )
 
-// Walker adalah traverser paralel dengan worker pool.
+// Walker adalah traverser paralel dengan worker pool terbatas.
+// Setiap direktori diproses oleh satu goroutine; jumlah goroutine aktif
+// dibatasi maxWorkers (semaphore). Reparse point/symlink tidak diikuti.
 type Walker struct {
 	maxWorkers     int
-	workerPool     chan struct{}
+	sem            chan struct{}
 	filesChan      chan *FileEntry
 	errorsChan     chan error
 	wg             sync.WaitGroup
@@ -22,47 +27,62 @@ type Walker struct {
 	filesProcessed int64
 	bytesSeen      int64
 	mu             sync.Mutex
-	seenPaths      map[string]bool // Avoid cycles (symlink junctions)
+	seenDirs       map[string]bool // Pengaman siklus
 }
 
 // NewWalker membuat walker baru dengan worker pool terbatas.
+// maxWorkers <= 0 memakai max(1, NumCPU-1).
 func NewWalker(ctx context.Context, maxWorkers int) *Walker {
 	if maxWorkers <= 0 {
-		maxWorkers = runtime.NumCPU()
+		maxWorkers = runtime.NumCPU() - 1
+		if maxWorkers < 1 {
+			maxWorkers = 1
+		}
 	}
 
 	scanCtx, cancel := context.WithCancel(ctx)
 
 	return &Walker{
 		maxWorkers: maxWorkers,
-		workerPool: make(chan struct{}, maxWorkers),
-		filesChan:  make(chan *FileEntry, 100),
-		errorsChan: make(chan error, 10),
+		sem:        make(chan struct{}, maxWorkers),
+		filesChan:  make(chan *FileEntry, 256),
+		errorsChan: make(chan error, 64),
 		ctx:        scanCtx,
 		cancel:     cancel,
-		seenPaths:  make(map[string]bool),
+		seenDirs:   make(map[string]bool),
 	}
 }
 
-// Walk memulai traversal dari root path dan kirim entries ke channel.
-// Returns channel untuk menerima entries dan error channel.
-func (w *Walker) Walk(rootPath string) (<-chan *FileEntry, <-chan error, error) {
-	// Normalize root path
-	rootNorm := normalizePath(rootPath)
-	if rootNorm == "" {
+// WalkRoots memulai traversal dari satu atau lebih root path.
+// Channel filesChan ditutup setelah semua worker selesai; errorsChan juga.
+func (w *Walker) WalkRoots(roots []string) (<-chan *FileEntry, <-chan error, error) {
+	if len(roots) == 0 {
+		return nil, nil, os.ErrInvalid
+	}
+
+	var validRoots []string
+	for _, root := range roots {
+		rootNorm := normalizePath(root)
+		if rootNorm == "" {
+			continue
+		}
+		info, err := os.Stat(rootNorm)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !info.IsDir() {
+			continue
+		}
+		validRoots = append(validRoots, rootNorm)
+	}
+	if len(validRoots) == 0 {
 		return nil, nil, os.ErrNotExist
 	}
 
-	// Check root exists
-	if _, err := os.Stat(rootNorm); err != nil {
-		return nil, nil, err
+	for _, root := range validRoots {
+		w.spawn(root)
 	}
 
-	// Start worker
-	w.wg.Add(1)
-	go w.walkDir(rootNorm)
-
-	// Start closer goroutine
 	go func() {
 		w.wg.Wait()
 		close(w.filesChan)
@@ -72,107 +92,120 @@ func (w *Walker) Walk(rootPath string) (<-chan *FileEntry, <-chan error, error) 
 	return w.filesChan, w.errorsChan, nil
 }
 
-// walkDir adalah recursive traversal worker
+// Walk memulai traversal dari satu root path.
+func (w *Walker) Walk(rootPath string) (<-chan *FileEntry, <-chan error, error) {
+	return w.WalkRoots([]string{rootPath})
+}
+
+// spawn menjadwalkan walkDir dalam goroutine terbatas.
+// Acquire semaphore terjadi di dalam goroutine sehingga tidak memblokir pemanggil.
+func (w *Walker) spawn(dirPath string) {
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+
+		select {
+		case w.sem <- struct{}{}:
+			defer func() { <-w.sem }()
+		case <-w.ctx.Done():
+			return
+		}
+
+		w.walkDir(dirPath)
+	}()
+}
+
+// walkDir membaca satu direktori dan mengirim file ke channel, rekursi ke subfolder.
 func (w *Walker) walkDir(dirPath string) {
+	// Set low priority for this OS thread to prevent UI stall
+	_ = winsys.SetLowThreadPriority() // Best-effort; ignore error on non-Windows
 	defer func() {
-		w.wg.Done()
-		// Release worker slot
-		<-w.workerPool
+		_ = winsys.RestoreThreadPriority()
 	}()
 
-	// Acquire worker slot
-	select {
-	case w.workerPool <- struct{}{}:
-	case <-w.ctx.Done():
+	if w.ctx.Err() != nil {
 		return
 	}
 
-	// Check cycle (untuk symlink/junction)
+	cleanKey := strings.ToLower(filepath.Clean(dirPath))
 	w.mu.Lock()
-	cleanPath := filepath.Clean(strings.ToLower(dirPath))
-	if w.seenPaths[cleanPath] {
+	if w.seenDirs[cleanKey] {
 		w.mu.Unlock()
 		return
 	}
-	w.seenPaths[cleanPath] = true
+	w.seenDirs[cleanKey] = true
 	w.mu.Unlock()
 
-	// Read directory
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
-		select {
-		case w.errorsChan <- err:
-		case <-w.ctx.Done():
-		}
+		w.reportError(err)
 		return
 	}
 
 	for _, entry := range entries {
-		select {
-		case <-w.ctx.Done():
+		if w.ctx.Err() != nil {
 			return
-		default:
+		}
+
+		// Lewati reparse point / symlink (tidak diikuti, mencegah loop).
+		if entry.Type()&fs.ModeSymlink != 0 {
+			continue
 		}
 
 		fullPath := filepath.Join(dirPath, entry.Name())
 
-		// Get info (follows symlinks untuk size, tapi entry.IsDir() memberitahu jika dir)
 		info, err := entry.Info()
 		if err != nil {
-			// Skip inaccessible files
+			// File tanpa izin/hilang: kondisi normal, lewati.
 			continue
 		}
 
-		isDir := entry.IsDir()
-		isHidden := isHiddenFile(entry.Name())
+		if entry.IsDir() {
+			w.spawn(fullPath)
+			continue
+		}
 
-		if !isDir {
-			// File entry
-			fileEntry := &FileEntry{
-				Path:        fullPath,
-				Name:        entry.Name(),
-				SizeBytes:   info.Size(),
-				Hidden:      isHidden,
-				LastModUnix: info.ModTime().Unix(),
-			}
+		fileEntry := &FileEntry{
+			ID:          hashPath(fullPath),
+			Path:        fullPath,
+			Name:        entry.Name(),
+			SizeBytes:   info.Size(),
+			Hidden:      isHidden(entry.Name(), fullPath),
+			LastModUnix: info.ModTime().Unix(),
+		}
 
-			// ID stabil per sesi (path)
-			fileEntry.ID = hashPath(fullPath)
+		atomic.AddInt64(&w.filesProcessed, 1)
+		atomic.AddInt64(&w.bytesSeen, info.Size())
 
-			atomic.AddInt64(&w.filesProcessed, 1)
-			atomic.AddInt64(&w.bytesSeen, info.Size())
-
-			select {
-			case w.filesChan <- fileEntry:
-			case <-w.ctx.Done():
-				return
-			}
-		} else {
-			// Directory: spawn worker jika bisa
-			w.wg.Add(1)
-			go w.walkDir(fullPath)
+		select {
+		case w.filesChan <- fileEntry:
+		case <-w.ctx.Done():
+			return
 		}
 	}
 }
 
-// Cancel menghentikan scan
+func (w *Walker) reportError(err error) {
+	select {
+	case w.errorsChan <- err:
+	case <-w.ctx.Done():
+	default:
+		// Jangan memblokir worker bila konsumen lambat.
+	}
+}
+
+// Cancel menghentikan scan; respons < 1 detik karena semua worker memeriksa ctx.
 func (w *Walker) Cancel() {
 	w.cancel()
 }
 
-// Stats mengembalikan statistik saat ini
+// Stats mengembalikan statistik saat ini (aman dipanggil bersamaan).
 func (w *Walker) Stats() (filesProcessed, bytesSeen int64) {
 	return atomic.LoadInt64(&w.filesProcessed), atomic.LoadInt64(&w.bytesSeen)
 }
 
-// Helpers
-
-func isHiddenFile(name string) bool {
-	return strings.HasPrefix(name, ".")
-}
-
 func hashPath(p string) string {
-	// Stabil per sesi, bisa ganti dengan hash jika diperlukan
+	// ID stabil per sesi: path ternormalisasi huruf kecil.
 	return filepath.Clean(strings.ToLower(p))
 }
 
