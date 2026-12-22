@@ -5,241 +5,180 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-	"sync"
 
-	"changeme/internal/model"
-	"changeme/internal/safety"
+	"storagecleaner/internal/model"
 )
 
-// RuleTarget mewakili satu target pembersihan dari rules.json.
-type RuleTarget struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Paths     []string `json:"paths"`
-	Kind      string   `json:"kind"` // "contents", "file", "folder", "recyclebin"
-	Risk      string   `json:"risk"` // "safe", "review", "hidden", "protected"
-	Note      string   `json:"note"`
-	Processes []string `json:"processes"`
-	NeedsAdmin bool   `json:"needsAdmin"`
-}
-
-// RulesDocument adalah struktur root dari rules.json.
-type RulesDocument struct {
+// RulesFile adalah struktur root rules.json
+type RulesFile struct {
 	Version int           `json:"version"`
-	Targets []RuleTarget `json:"targets"`
+	Targets []TargetRule  `json:"targets"`
 }
 
-// Loader memuat dan mengelola rules dari embedded rules.json.
+// TargetRule adalah satu target dari rules.json
+type TargetRule struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Paths      []string `json:"paths"`
+	Kind       string   `json:"kind"`
+	Risk       string   `json:"risk"`
+	Note       string   `json:"note"`
+	Processes  []string `json:"processes"`
+	NeedsAdmin bool     `json:"needsAdmin"`
+}
+
+// Loader memuat dan memparsing rules.json dengan ekspansi ENV
 type Loader struct {
-	mu      sync.RWMutex
-	targets []RuleTarget
-	guard   *safety.Guard
+	envMap map[string]string
 }
 
-// NewLoader membuat loader baru. Guard diperlukan untuk validasi path.
-func NewLoader(guard *safety.Guard) *Loader {
+// NewLoader membuat loader baru dengan pemetaan ENV
+func NewLoader() *Loader {
 	return &Loader{
-		guard: guard,
+		envMap: buildEnvMap(),
 	}
 }
 
-// Load membaca dan memproses rules.json (embedded), ekspansi variabel lingkungan,
-// validasi dengan guard, dan buang path yang tidak ada.
-func (l *Loader) Load(rulesData []byte) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	var doc RulesDocument
-	if err := json.Unmarshal(rulesData, &doc); err != nil {
-		return fmt.Errorf("failed to parse rules.json: %w", err)
+// NewLoaderWithTestRoot membuat loader dengan override ENV untuk mode test
+func NewLoaderWithTestRoot(testRoot string) *Loader {
+	loader := &Loader{
+		envMap: buildEnvMap(),
 	}
-
-	if doc.Version != 1 {
-		return fmt.Errorf("unsupported rules version: %d", doc.Version)
-	}
-
-	// Proses tiap target
-	var validTargets []RuleTarget
-	for _, target := range doc.Targets {
-		// Ekspansi path dengan variabel lingkungan dan mode uji
-		expandedPaths, err := expandPaths(target.Paths, l.guard)
-		if err != nil {
-			// Jika ekspansi gagal atau path terlarang, skip target ini
-			continue
-		}
-
-		if len(expandedPaths) == 0 {
-			// Tidak ada path yang valid setelah ekspansi/filter
-			continue
-		}
-
-		// Guard check pada startup: tolak target terlarang → gagal keras
-		for _, p := range expandedPaths {
-			if err := l.guard.Check(p); err != nil {
-				return fmt.Errorf("target %q (%q) failed guard check: %w", target.ID, p, err)
-			}
-		}
-
-		// Update target dengan expanded paths
-		target.Paths = expandedPaths
-
-		validTargets = append(validTargets, target)
-	}
-
-	l.targets = validTargets
-	return nil
+	// Override variabel lingkungan ke profil virtual di testRoot
+	loader.envMap["TEMP"] = filepath.Join(testRoot, "Temp")
+	loader.envMap["TMP"] = filepath.Join(testRoot, "Temp")
+	loader.envMap["LOCALAPPDATA"] = filepath.Join(testRoot, "AppData", "Local")
+	loader.envMap["APPDATA"] = filepath.Join(testRoot, "AppData", "Roaming")
+	loader.envMap["USERPROFILE"] = filepath.Join(testRoot, "User")
+	loader.envMap["SystemRoot"] = filepath.Join(testRoot, "Windows")
+	loader.envMap["ProgramData"] = filepath.Join(testRoot, "ProgramData")
+	return loader
 }
 
-// GetItems mengembalikan slice Item dari targets yang dimuat.
-// Tiap target menjadi satu Item. ID stabil per sesi (dari target.ID).
-func (l *Loader) GetItems() []model.Item {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
+// Load memuat rules.json dan mengembalikan daftar Item
+// Mencari rules.json di direktori aplikasi atau path executable
+func (l *Loader) Load() ([]model.Item, error) {
+	// Cari rules.json
+	rulesPath := findRulesJSON()
+	if rulesPath == "" {
+		return nil, fmt.Errorf("rules.json tidak ditemukan")
+	}
+
+	data, err := os.ReadFile(rulesPath)
+	if err != nil {
+		return nil, fmt.Errorf("baca rules.json: %w", err)
+	}
+
+	var rf RulesFile
+	if err := json.Unmarshal(data, &rf); err != nil {
+		return nil, fmt.Errorf("parse rules.json: %w", err)
+	}
 
 	var items []model.Item
-	for _, t := range l.targets {
-		item := model.Item{
-			ID:       t.ID,
-			Name:     t.Name,
-			Path:     t.Paths[0], // Display path
-			Paths:    t.Paths,
-			Kind:     t.Kind,
-			Risk:     model.Risk(t.Risk),
-			Note:     t.Note,
-			Processes: t.Processes,
-			NeedsAdmin: t.NeedsAdmin,
-			Category: categorizeFromPath(t.Paths[0]),
+	for _, target := range rf.Targets {
+		// Ekspansi path
+		expandedPaths, err := l.expandPaths(target.Paths)
+		if err != nil {
+			return nil, fmt.Errorf("expand paths for %s: %w", target.ID, err)
 		}
+
+		// Filter path yang ada
+		validPaths := []string{}
+		for _, p := range expandedPaths {
+			if _, err := os.Stat(p); err == nil {
+				validPaths = append(validPaths, p)
+			}
+			// Path yang tidak ada di-skip diam-diam (normal saat dev)
+		}
+
+		// Skip target jika tidak ada path yang valid
+		if len(validPaths) == 0 {
+			continue
+		}
+
+		item := model.Item{
+			ID:         target.ID,
+			Name:       target.Name,
+			Path:       validPaths[0], // display path
+			Paths:      validPaths,
+			Kind:       target.Kind,
+			Risk:       model.Risk(target.Risk),
+			Note:       target.Note,
+			Processes:  target.Processes,
+			NeedsAdmin: target.NeedsAdmin,
+		}
+
 		items = append(items, item)
 	}
-	return items
+
+	return items, nil
 }
 
-// GetItemByID mengembalikan Item dengan ID tertentu, atau nil jika tidak ditemukan.
-func (l *Loader) GetItemByID(id string) *model.Item {
-	items := l.GetItems()
-	for i := range items {
-		if items[i].ID == id {
-			return &items[i]
-		}
-	}
-	return nil
-}
-
-// expandPaths mengekspansi variabel lingkungan (%ENV%) dan filter path.
-// - Jika mode uji aktif, ganti %ENV% dengan path virtual di test-root
-// - Buang path yang tidak ada atau kosong setelah ekspansi
-// - Cek duplikat
-func expandPaths(paths []string, guard *safety.Guard) ([]string, error) {
-	var expanded []string
-	seen := make(map[string]bool)
-
+// expandPaths mengganti %VAR% dengan nilai dari envMap
+func (l *Loader) expandPaths(paths []string) ([]string, error) {
+	var result []string
 	for _, p := range paths {
-		if p == "" {
-			continue
-		}
-
-		// Ekspansi variabel lingkungan
-		exp, err := expandEnv(p, guard)
-		if err != nil {
-			// Skip path yang gagal ekspansi
-			continue
-		}
-
-		if exp == "" {
-			continue
-		}
-
-		// Normalize untuk comparison
-		exp = filepath.Clean(exp)
-		if seen[strings.ToLower(exp)] {
-			continue // Duplikat
-		}
-
-		// Check apakah path ada (untuk mode normal) atau valid dalam test-root
-		if _, err := os.Stat(exp); err != nil && !guard.IsTestMode() {
-			// Mode normal: skip path yang tidak ada
-			continue
-		}
-		// Mode uji: izinkan path virtual yang belum dibuat
-
-		seen[strings.ToLower(exp)] = true
-		expanded = append(expanded, exp)
+		expanded := l.expandEnv(p)
+		result = append(result, expanded)
 	}
-
-	return expanded, nil
-}
-
-// expandEnv mengekspansi satu path dengan variabel lingkungan.
-// Mendukung mode uji: %TEMP% → <test-root>\Temp, dll.
-func expandEnv(p string, guard *safety.Guard) (string, error) {
-	if p == "" {
-		return "", nil
-	}
-
-	result := p
-
-	// Mapping variabel lingkungan standar
-	envVars := map[string]string{
-		"%TEMP%":          os.Getenv("TEMP"),
-		"%LOCALAPPDATA%":  os.Getenv("LOCALAPPDATA"),
-		"%APPDATA%":       os.Getenv("APPDATA"),
-		"%USERPROFILE%":   os.Getenv("USERPROFILE"),
-		"%ProgramData%":   os.Getenv("ProgramData"),
-		"%SystemRoot%":    os.Getenv("SystemRoot"),
-		"%ProgramFiles%":  os.Getenv("ProgramFiles"),
-		"%ProgramFiles(x86)%": os.Getenv("ProgramFiles(x86)"),
-	}
-
-	// Mode uji: replace dengan path virtual
-	if guard.IsTestMode() {
-		testRoot := guard.TestRoot()
-		envMap := guard.EnvMap()
-		if envMap != nil {
-			envVars = envMap
-		} else {
-			// Generate virtual environment paths
-			envVars = map[string]string{
-				"%TEMP%":        filepath.Join(testRoot, "Temp"),
-				"%LOCALAPPDATA%": filepath.Join(testRoot, "AppData", "Local"),
-				"%APPDATA%":     filepath.Join(testRoot, "AppData", "Roaming"),
-				"%USERPROFILE%": filepath.Join(testRoot, "User"),
-				"%ProgramData%": filepath.Join(testRoot, "ProgramData"),
-				"%SystemRoot%":  filepath.Join(testRoot, "Windows"),
-				"%ProgramFiles%": filepath.Join(testRoot, "Program Files"),
-				"%ProgramFiles(x86)%": filepath.Join(testRoot, "Program Files (x86)"),
-			}
-		}
-	}
-
-	// Replace variabel dalam urutan tertentu (longest dulu untuk menghindari overlap)
-	for varName, varValue := range envVars {
-		if varValue != "" {
-			result = strings.ReplaceAll(result, varName, varValue)
-		}
-	}
-
 	return result, nil
 }
 
-// categorizeFromPath menentukan kategori dari path.
-func categorizeFromPath(p string) string {
-	lower := strings.ToLower(p)
+// expandEnv mengganti %VAR% dengan nilai dari envMap atau os.Getenv
+func (l *Loader) expandEnv(s string) string {
+	return os.Expand(s, func(key string) string {
+		// Coba dari envMap dulu (untuk test-root override)
+		if val, ok := l.envMap[key]; ok {
+			return val
+		}
+		// Jika tidak ada, coba dari lingkungan sistem
+		return os.Getenv(key)
+	})
+}
 
-	// Cache/Temp indicators
-	if strings.Contains(lower, "cache") || strings.Contains(lower, "temp") ||
-		strings.Contains(lower, "log") || strings.Contains(lower, "dump") ||
-		strings.Contains(lower, "htmlcache") {
-		return "cache"
+// buildEnvMap membuat pemetaan default variabel lingkungan Windows
+func buildEnvMap() map[string]string {
+	m := make(map[string]string)
+	
+	// Ambil dari OS
+	for _, key := range []string{
+		"TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERPROFILE",
+		"SystemRoot", "ProgramData", "ProgramFiles", "ProgramFiles(x86)",
+	} {
+		if val := os.Getenv(key); val != "" {
+			m[key] = val
+		}
+	}
+	
+	// Default fallback
+	if m["TEMP"] == "" {
+		m["TEMP"] = os.TempDir()
+	}
+	if m["TMP"] == "" {
+		m["TMP"] = m["TEMP"]
+	}
+	if m["SystemRoot"] == "" {
+		m["SystemRoot"] = "C:\\Windows"
+	}
+	
+	return m
+}
+
+// findRulesJSON mencari file rules.json di lokasi yang diketahui
+func findRulesJSON() string {
+	// Coba dari direktori kerja saat ini
+	candidates := []string{
+		"rules/rules.json",
+		"./rules/rules.json",
+		"../rules/rules.json",
+		"../../rules/rules.json",
 	}
 
-	// Aplikasi
-	if strings.Contains(lower, "steam") || strings.Contains(lower, "discord") ||
-		strings.Contains(lower, "chrome") || strings.Contains(lower, "edge") ||
-		strings.Contains(lower, "code") || strings.Contains(lower, "arduino") {
-		return "app"
+	for _, candidate := range candidates {
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
 	}
 
-	return "other"
+	return ""
 }

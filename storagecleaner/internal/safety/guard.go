@@ -7,241 +7,187 @@ import (
 	"strings"
 )
 
-// Guard mengvalidasi path terhadap daftar terlarang dan aturan keamanan.
-// Disimpan sebagai singleton untuk satu sesi scan dengan mode uji opsional.
+// Guard melakukan validasi path apakah aman atau terlindungi
 type Guard struct {
-	testRoot string // Jika diisi, hanya path di dalam folder ini yang diizinkan
-	envMap   map[string]string // Untuk mode uji: mapping lingkungan virtual
+	testRoot      string // Jika diset, path di luar ini ditolak (mode test)
+	protectedList []ProtectedPath
 }
 
-// NewGuard membuat guard baru. Jika testRoot tidak kosong, aktifkan mode uji.
-func NewGuard(testRoot string, envMap map[string]string) *Guard {
-	g := &Guard{
-		testRoot: testRoot,
-		envMap:   envMap,
+// ProtectedPath menyimpan satu jalur yang terlindungi
+type ProtectedPath struct {
+	Prefix   string
+	Reason   string
+	AllowDel bool // true jika isi boleh dihapus (misal %SystemRoot%\Temp)
+}
+
+// NewGuard membuat guard baru
+func NewGuard() *Guard {
+	return &Guard{
+		protectedList: buildProtectedList(),
 	}
-	if g.testRoot != "" {
-		g.testRoot = normalizePath(g.testRoot)
+}
+
+// NewGuardWithTestRoot membuat guard dengan mode test
+func NewGuardWithTestRoot(testRoot string) *Guard {
+	g := &Guard{
+		testRoot:      testRoot,
+		protectedList: buildProtectedList(),
 	}
 	return g
 }
 
-// normalizePath mengonversi path ke bentuk normal (clean, lowercase, full path).
-func normalizePath(p string) string {
-	if p == "" {
-		return ""
-	}
-	// Gunakan filepath.Abs untuk konversi relatif ke absolut
-	abs, err := filepath.Abs(p)
+// Status mengembalikan status path: "safe", "protected", atau error
+func (g *Guard) Status(path string) (status string, err error) {
+	// Normalisasi
+	normPath, err := g.normalizePath(path)
 	if err != nil {
-		return ""
+		return "", err
 	}
-	// Clean untuk menghapus .. dan .
-	clean := filepath.Clean(abs)
-	// Lowercase untuk perbandingan case-insensitive
-	return strings.ToLower(clean)
+
+	// Mode test: tolak path di luar testRoot
+	if g.testRoot != "" {
+		normTestRoot := filepath.Clean(strings.ToLower(g.testRoot))
+		if !strings.HasPrefix(normPath, normTestRoot) {
+			return "", fmt.Errorf("path di luar test-root: %s", path)
+		}
+	}
+
+	// Periksa daftar terlindungi - check longer prefixes first
+	bestMatch := ""
+	bestAllowDel := false
+
+	for _, pp := range g.protectedList {
+		if strings.HasPrefix(normPath, pp.Prefix) {
+			// Keep track of longest matching prefix
+			if len(pp.Prefix) > len(bestMatch) {
+				bestMatch = pp.Prefix
+				bestAllowDel = pp.AllowDel
+			}
+		}
+	}
+
+	if bestMatch != "" {
+		if bestAllowDel {
+			return "safe", nil // Isi boleh dihapus
+		}
+		return "protected", nil
+	}
+
+	return "safe", nil
 }
 
-// Check memvalidasi path. Kembalikan error jika path terlarang.
-// Validation order: normalisasi → panjang min → mode uji → pengecualian eksplisit → daftar terlarang.
-func (g *Guard) Check(p string) error {
-	if p == "" {
-		return fmt.Errorf("path kosong")
+// Check melakukan pengecekan lengkap: normalisasi, test-root, daftar terlindungi
+// Mengembalikan error jika path tidak aman
+func (g *Guard) Check(path string) error {
+	status, err := g.Status(path)
+	if err != nil {
+		return err
 	}
-
-	norm := normalizePath(p)
-	if norm == "" {
-		return fmt.Errorf("path tidak valid: %q", p)
+	if status == "protected" {
+		return fmt.Errorf("path terlindungi: %s", path)
 	}
-
-	// Path terlalu pendek (hanya drive letter atau root)
-	if len(norm) <= 3 {
-		return fmt.Errorf("path terlalu pendek: %q", p)
-	}
-
-	// Tolak path berisi .. (updir) setelah normalisasi (defense in depth)
-	if strings.Contains(norm, "..") {
-		return fmt.Errorf("path tidak boleh berisi ..: %q", p)
-	}
-
-	// Mode uji: hanya izinkan path di dalam test-root
-	if g.testRoot != "" {
-		inTestRoot := norm == g.testRoot || strings.HasPrefix(norm, g.testRoot+string(filepath.Separator))
-		if !inTestRoot {
-			return fmt.Errorf("mode uji: path %q di luar test-root %q", p, g.testRoot)
-		}
-		// Dalam test-root, skip check blocked paths karena path virtual tidak ada di sistem real
-		return nil
-	}
-
-	// Pengecualian eksplisit: path yang boleh dihapus isinya (hanya di mode normal)
-	for _, allowed := range allowedPaths() {
-		allowedNorm := normalizePath(allowed)
-		if allowedNorm == "" {
-			continue
-		}
-		if norm == allowedNorm || strings.HasPrefix(norm, allowedNorm+string(filepath.Separator)) {
-			return nil
-		}
-	}
-
-	// Path exact-match yang terlarang (akar profil, dsb).
-	// Ini diblokir HANYA jika path persis sama, bukan prefix,
-	// supaya subfolder cache di dalam profil tetap boleh dibersihkan.
-	for _, exact := range exactBlockedPaths() {
-		exactNorm := normalizePath(exact)
-		if exactNorm == "" {
-			continue
-		}
-		if norm == exactNorm {
-			return fmt.Errorf("path terlindungi: %q", p)
-		}
-	}
-
-	// Daftar terlarang: prefix matching (hanya di mode normal)
-	for _, blocked := range blockedPaths() {
-		blockedNorm := normalizePath(blocked)
-		if blockedNorm == "" {
-			continue
-		}
-		if norm == blockedNorm || strings.HasPrefix(norm, blockedNorm+string(filepath.Separator)) {
-			return fmt.Errorf("path terlindungi: %q", p)
-		}
-	}
-
 	return nil
 }
 
-// exactBlockedPaths mengembalikan path yang diblokir hanya jika persis sama
-// (bukan prefix). Dipakai untuk akar profil pengguna supaya subfolder cache tetap bisa dibersihkan.
-func exactBlockedPaths() []string {
-	return []string{
-		os.Getenv("USERPROFILE"), // Akar profil diblokir
+// normalizePath menormalisasi path: Clean, lowercase, absolute
+func (g *Guard) normalizePath(path string) (string, error) {
+	if path == "" {
+		return "", fmt.Errorf("path kosong")
+	}
+
+	path = filepath.Clean(path)
+	path = strings.ToLower(path)
+
+	// Periksa path punya drive (absolute)
+	if len(path) < 2 || path[1] != ':' {
+		return "", fmt.Errorf("path relatif atau tidak punya drive: %s", path)
+	}
+
+	// Panjang minimal
+	if len(path) == 2 {
+		return "", fmt.Errorf("path hanya drive: %s", path)
+	}
+
+	return path, nil
+}
+
+// buildProtectedList membuat daftar path terlarang
+func buildProtectedList() []ProtectedPath {
+	systemDrive := getSystemDrive()
+
+	return []ProtectedPath{
+		// Akar Windows
+		{Prefix: systemDrive + "\\windows\\", Reason: "Windows system folder"},
+		{Prefix: systemDrive + "\\program files\\", Reason: "Program Files"},
+		{Prefix: systemDrive + "\\program files (x86)\\", Reason: "Program Files (x86)"},
+		{Prefix: systemDrive + "\\programdata\\", Reason: "ProgramData"},
+
+		// User profile (akar saja; subfolder aman jika di rules)
+		{Prefix: systemDrive + "\\users\\", Reason: "User profile root"},
+
+		// User Documents/Desktop/Pictures (jangan sentuh)
+		{Prefix: "documents", Reason: "Documents folder"},
+		{Prefix: "desktop", Reason: "Desktop folder"},
+		{Prefix: "pictures", Reason: "Pictures folder"},
+		{Prefix: "videos", Reason: "Videos folder"},
+		{Prefix: "music", Reason: "Music folder"},
+		{Prefix: "downloads", Reason: "Downloads folder"},
+
+		// OneDrive
+		{Prefix: "onedrive", Reason: "OneDrive folder"},
+
+		// System folder khusus
+		{Prefix: "$recycle.bin", Reason: "Recycle Bin metadata"},
+		{Prefix: "system volume information", Reason: "System Volume Information"},
+		{Prefix: "recovery", Reason: "Recovery partition"},
+		{Prefix: "$windows.~bt", Reason: "Windows boot files"},
+		{Prefix: "$windows.~ws", Reason: "Windows working set"},
+
+		// Game & launcher
+		{Prefix: "steam", Reason: "Steam folder"},
+		{Prefix: "steamlibrary", Reason: "Steam Library"},
+		{Prefix: "epicgames", Reason: "Epic Games folder"},
+		{Prefix: "battlenet", Reason: "Battle.net folder"},
+		{Prefix: "riotgames", Reason: "Riot Games folder"},
+		{Prefix: "goggames", Reason: "GOG Games folder"},
+
+		// Proyek dev
+		{Prefix: "source", Reason: "Source folder (dev project)"},
+		{Prefix: "src", Reason: "Src folder (dev project)"},
+		{Prefix: "studioprojects", Reason: "Studio Projects"},
+
+		// Developer config
+		{Prefix: ".ssh", Reason: ".ssh folder (SSH keys)"},
+		{Prefix: ".vscode\\extensions", Reason: "VS Code extensions"},
+		{Prefix: "code\\user", Reason: "VS Code user settings"},
+
+		// Browser data penting
+		{Prefix: "login data", Reason: "Browser login data"},
+		{Prefix: "passwords", Reason: "Stored passwords"},
+		{Prefix: "cookies", Reason: "Cookies database"},
+
+		// System files
+		{Prefix: "pagefile.sys", Reason: "Virtual memory file"},
+		{Prefix: "hiberfil.sys", Reason: "Hibernation file"},
+		{Prefix: "swapfile.sys", Reason: "Swap file"},
+		{Prefix: "efipartition", Reason: "EFI partition"},
+		{Prefix: "msr partition", Reason: "MSR partition"},
+
+		// Allowed del (isi boleh dihapus) - perlu check dulu sebelum protected
+		{Prefix: systemDrive + "\\windows\\temp\\", Reason: "Windows Temp", AllowDel: true},
+		{Prefix: systemDrive + "\\programdata\\microsoft\\windows\\wer\\", Reason: "Windows Error Reporting", AllowDel: true},
 	}
 }
 
-// allowedPaths mengembalikan daftar pengecualian eksplisit (path yang boleh dibersihkan).
-// Ini adalah whitelist untuk daftar terlarang umum.
-func allowedPaths() []string {
-	return []string{
-		os.Getenv("TEMP"),                                           // User Temp folder
-		filepath.Join(os.Getenv("SystemRoot"), "Temp"),              // Windows Temp
-		filepath.Join(os.Getenv("ProgramData"), "Microsoft", "Windows", "WER"), // WER reports
+// getSystemDrive mengembalikan drive sistem (default C:)
+func getSystemDrive() string {
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		root = "C:\\Windows"
 	}
-}
-
-// blockedPaths mengembalikan daftar path terlarang (prefix matching).
-// Diturunkan dari PowerShell Get-ProtectedStatic dan Test-Blocked.
-func blockedPaths() []string {
-	userHome := os.Getenv("USERPROFILE")
-	programFiles := os.Getenv("ProgramFiles")
-	programFilesX86 := os.Getenv("ProgramFiles(x86)")
-	programData := os.Getenv("ProgramData")
-	systemRoot := os.Getenv("SystemRoot")
-	appData := os.Getenv("APPDATA")
-	localAppData := os.Getenv("LOCALAPPDATA")
-
-	blocked := []string{
-		// Global paths (absolute, tidak per-drive)
-		systemRoot,
-		programFiles,
-		programFilesX86,
-		filepath.Join(programData, "Microsoft"),
-		// Personal folders di dalam USERPROFILE
-		filepath.Join(userHome, "Documents"),
-		filepath.Join(userHome, "Desktop"),
-		filepath.Join(userHome, "Pictures"),
-		filepath.Join(userHome, "Downloads"),
-		filepath.Join(userHome, "OneDrive"),
-		filepath.Join(userHome, "source"),
-		filepath.Join(userHome, "src"),
-		filepath.Join(userHome, "StudioProjects"),
-		filepath.Join(userHome, ".ssh"),
-		filepath.Join(userHome, ".vscode", "extensions"),
-		// AppData folders (tapi izinkan subfolder cache)
-		filepath.Join(appData, "Code", "User"),
-		filepath.Join(appData, ".minecraft"),
-		filepath.Join(appData, ".tlauncher"),
-		filepath.Join(appData, ".local"),
-		// Chrome/Edge Login Data spesifik
-		filepath.Join(localAppData, "Google", "Chrome", "User Data", "Default", "Login Data"),
-		filepath.Join(localAppData, "Microsoft", "Edge", "User Data", "Default", "Login Data"),
+	root = filepath.Clean(strings.ToLower(root))
+	if len(root) >= 2 {
+		return root[:2] // "c:"
 	}
-
-	// Per-drive paths (dari drive root C:\, D:\, etc.)
-	// Ambil semua drive yang fixed
-	drives := getFixedDrives()
-	for _, drive := range drives {
-		driveRoot := drive + ":"
-		blocked = append(blocked,
-			filepath.Join(driveRoot, "Windows"),
-			filepath.Join(driveRoot, "Program Files"),
-			filepath.Join(driveRoot, "Program Files (x86)"),
-			filepath.Join(driveRoot, "ProgramData"),
-			filepath.Join(driveRoot, "$Recycle.Bin"),
-			filepath.Join(driveRoot, "System Volume Information"),
-			filepath.Join(driveRoot, "Recovery"),
-			filepath.Join(driveRoot, "WindowsApps"),
-			filepath.Join(driveRoot, "Games"),
-			filepath.Join(driveRoot, "Steam"),
-			filepath.Join(driveRoot, "SteamLibrary"),
-			filepath.Join(driveRoot, "XboxGames"),
-			filepath.Join(driveRoot, "Epic Games"),
-			filepath.Join(driveRoot, "Riot Games"),
-			filepath.Join(driveRoot, "GOG Games"),
-			filepath.Join(driveRoot, "Battle.net"),
-			filepath.Join(driveRoot, "Documents"),
-			filepath.Join(driveRoot, "Desktop"),
-			filepath.Join(driveRoot, "Pictures"),
-			filepath.Join(driveRoot, "Saved Games"),
-			filepath.Join(driveRoot, "Contacts"),
-			filepath.Join(driveRoot, "source"),
-			filepath.Join(driveRoot, "src"),
-			filepath.Join(driveRoot, "StudioProjects"),
-			filepath.Join(driveRoot, "OneDrive"),
-			// System files
-			filepath.Join(driveRoot, "pagefile.sys"),
-			filepath.Join(driveRoot, "hiberfil.sys"),
-			filepath.Join(driveRoot, "swapfile.sys"),
-			filepath.Join(driveRoot, "DumpStack.log.tmp"),
-		)
-	}
-
-	// CATATAN: userHome HANYA diblokir jika exact match (di exactBlockedPaths()),
-	// bukan prefix, supaya subfolder cache tetap bisa dibersihkan.
-
-	return blocked
-}
-
-// getFixedDrives mengembalikan daftar drive fixed (C, D, E, ...).
-func getFixedDrives() []string {
-	var drives []string
-	// Coba C sampai Z
-	for i := 'C'; i <= 'Z'; i++ {
-		drive := string(i)
-		path := drive + ":\\"
-		if _, err := os.Stat(path); err == nil {
-			drives = append(drives, drive)
-		}
-	}
-	if len(drives) == 0 {
-		// Fallback: minimal C:
-		drives = []string{"C"}
-	}
-	return drives
-}
-
-// IsTestMode mengembalikan true jika mode uji aktif.
-func (g *Guard) IsTestMode() bool {
-	return g.testRoot != ""
-}
-
-// TestRoot mengembalikan folder root mode uji.
-func (g *Guard) TestRoot() string {
-	return g.testRoot
-}
-
-// EnvMap mengembalikan mapping lingkungan virtual untuk mode uji.
-func (g *Guard) EnvMap() map[string]string {
-	return g.envMap
+	return "c:"
 }
