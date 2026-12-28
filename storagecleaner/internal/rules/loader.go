@@ -55,18 +55,12 @@ func NewLoaderWithTestRoot(testRoot string) *Loader {
 	return loader
 }
 
-// Load memuat rules.json dan mengembalikan daftar Item
-// Mencari rules.json di direktori aplikasi atau path executable
+// Load memuat rules.json (embedded) dan mengembalikan daftar Item
 func (l *Loader) Load() ([]model.Item, error) {
-	// Cari rules.json
-	rulesPath := findRulesJSON()
-	if rulesPath == "" {
-		return nil, fmt.Errorf("rules.json tidak ditemukan")
-	}
-
-	data, err := os.ReadFile(rulesPath)
-	if err != nil {
-		return nil, fmt.Errorf("baca rules.json: %w", err)
+	// Ambil rules.json dari embed (compiled ke binary)
+	data := RulesJSON
+	if len(data) == 0 {
+		return nil, fmt.Errorf("rules.json embedded tidak ditemukan")
 	}
 
 	var rf RulesFile
@@ -162,23 +156,4 @@ func buildEnvMap() map[string]string {
 	}
 	
 	return m
-}
-
-// findRulesJSON mencari file rules.json di lokasi yang diketahui
-func findRulesJSON() string {
-	// Coba dari direktori kerja saat ini
-	candidates := []string{
-		"rules/rules.json",
-		"./rules/rules.json",
-		"../rules/rules.json",
-		"../../rules/rules.json",
-	}
-
-	for _, candidate := range candidates {
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate
-		}
-	}
-
-	return ""
 }
