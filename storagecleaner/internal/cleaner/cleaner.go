@@ -157,7 +157,7 @@ func (s *Service) RunClean(ids []string, opts Options, resolve Resolver) model.C
 }
 
 func (s *Service) run(ids []string, opts Options, resolve Resolver, preview bool) model.CleanReport {
-	report := model.CleanReport{Simulated: opts.Simulate || preview}
+	report := model.CleanReport{Simulated: opts.Simulate || preview, Mode: opts.Mode}
 	successStatus := "success"
 	if report.Simulated {
 		successStatus = "simulated"

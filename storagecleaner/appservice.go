@@ -35,6 +35,9 @@ type AppService struct {
 	cleaner        *cleaner.Service
 	testMode       bool
 	testRoot       string
+	dataDir        string
+	logger         *store.Logger
+	settings       model.Settings
 	emit           func(name string, data any) // hook untuk test; nil = event Wails
 }
 
@@ -51,7 +54,12 @@ func NewAppService(testRoot string) *AppService {
 		rulesLoader = rules.NewLoader()
 	}
 
-	logger := store.NewLogger(store.DataDir(testRoot))
+	dataDir := store.DataDir(testRoot)
+	logger := store.NewLogger(dataDir)
+	settings, err := store.LoadSettings(dataDir)
+	if err != nil {
+		_ = logger.Logf("settings.json tidak bisa dibaca, memakai default: %v", err)
+	}
 
 	return &AppService{
 		ctx:            context.Background(),
@@ -64,6 +72,9 @@ func NewAppService(testRoot string) *AppService {
 		},
 		testMode: testRoot != "",
 		testRoot: testRoot,
+		dataDir:  dataDir,
+		logger:   logger,
+		settings: settings,
 	}
 }
 
@@ -228,9 +239,8 @@ func (a *AppService) runScan(ctx context.Context, walker *scanner.Walker, opts S
 		a.runDeepPhase(ctx, walker, opts, rootPath)
 	} else {
 		// Jika hanya quick phase, emit final stats
-		a.mu.Lock()
-		itemCount := len(a.currentResults)
-		a.mu.Unlock()
+		itemCount, _ := a.summarizeResults()
+		a.saveLastScan(opts, itemCount)
 		a.emitEvent("scan:done", ScanDoneEvent{
 			ItemCount: itemCount,
 			TotalSize: quickBytes,
@@ -359,6 +369,8 @@ func (a *AppService) runQuickPhase(ctx context.Context, opts StartScanOptions) (
 					Hidden:      hidden,
 					LastModUnix: info.ModTime().Unix(),
 					Note:        ruleItem.Note,
+					What:        ruleItem.What,
+					Safe:        ruleItem.Safe,
 					Processes:   ruleItem.Processes,
 					NeedsAdmin:  ruleItem.NeedsAdmin,
 				}
@@ -518,14 +530,47 @@ scanLoop:
 
 	// Emit final stats
 	_, bytes := walker.Stats()
-	a.mu.Lock()
-	itemCount := len(a.currentResults)
-	a.mu.Unlock()
+	itemCount, _ := a.summarizeResults()
+	a.saveLastScan(opts, itemCount)
 
 	a.emitEvent("scan:done", ScanDoneEvent{
 		ItemCount: itemCount,
 		TotalSize: bytes,
 	})
+}
+
+// summarizeResults menghitung jumlah item dan total ukurannya saat ini.
+func (a *AppService) summarizeResults() (int, int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var total int64
+	for _, it := range a.currentResults {
+		total += it.SizeBytes
+	}
+	return len(a.currentResults), total
+}
+
+// saveLastScan menyimpan ringkasan scan terakhir (hanya agregat, tanpa daftar file).
+func (a *AppService) saveLastScan(opts StartScanOptions, itemCount int) {
+	_, totalSize := a.summarizeResults()
+	drive := "C"
+	if a.testRoot == "" {
+		drive = strings.ToUpper(strings.TrimSpace(opts.Drive))
+		drive = strings.TrimSuffix(strings.TrimSuffix(drive, "\\"), ":")
+		if len(drive) != 1 || drive[0] < 'A' || drive[0] > 'Z' {
+			drive = "C"
+		}
+	}
+	summary := model.LastScanSummary{
+		Time:      time.Now().UTC().Format(time.RFC3339),
+		Drive:     drive,
+		ItemCount: itemCount,
+		TotalSize: totalSize,
+		TestMode:  a.testMode,
+	}
+	if err := store.SaveLastScan(a.dataDir, summary); err != nil {
+		_ = a.logger.Logf("gagal menyimpan lastscan.json: %v", err)
+	}
 }
 
 // CancelScan membatalkan scan yang sedang berjalan
@@ -664,13 +709,79 @@ func (a *AppService) RunClean(ids []string, mode string, simulate bool) model.Cl
 	}
 	defer func() { a.cleaner.OnProgress = nil }()
 
+	started := time.Now()
 	report := a.cleaner.RunClean(ids, cleaner.Options{
 		Mode:     mode,
 		Simulate: simulate,
 	}, a.resolveItem)
 
+	entry := model.HistoryEntry{
+		Time:       started.UTC().Format(time.RFC3339),
+		Mode:       report.Mode,
+		Simulated:  report.Simulated,
+		FreedBytes: report.FreedBytes,
+		Deleted:    report.Deleted,
+		Skipped:    report.Skipped,
+		Failed:     report.Failed,
+		ItemCount:  len(report.Details),
+		DurationMs: time.Since(started).Milliseconds(),
+	}
+	if err := store.AppendHistory(a.dataDir, entry); err != nil {
+		_ = a.logger.Logf("gagal menyimpan history.json: %v", err)
+	}
+
 	a.emitEvent("clean:done", CleanDoneEvent{Report: report})
 	return report
+}
+
+// GetSettings mengembalikan pengaturan aplikasi saat ini.
+func (a *AppService) GetSettings() model.Settings {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.settings
+}
+
+// SaveSettings menyimpan pengaturan ke settings.json dan memperbarui cache.
+func (a *AppService) SaveSettings(s model.Settings) error {
+	if err := store.SaveSettings(a.dataDir, s); err != nil {
+		return fmt.Errorf("gagal menyimpan pengaturan: %w", err)
+	}
+	if normalized, err := store.LoadSettings(a.dataDir); err == nil {
+		s = normalized
+	}
+	a.mu.Lock()
+	a.settings = s
+	a.mu.Unlock()
+	return nil
+}
+
+// CompleteOnboarding menandai bahwa onboarding sudah pernah dilihat.
+func (a *AppService) CompleteOnboarding() error {
+	a.mu.Lock()
+	s := a.settings
+	a.mu.Unlock()
+	s.OnboardingDone = true
+	return a.SaveSettings(s)
+}
+
+// GetHistory mengembalikan riwayat pembersihan (terbaru lebih dulu).
+func (a *AppService) GetHistory() []model.HistoryEntry {
+	return store.LoadHistory(a.dataDir)
+}
+
+// GetLastScan mengembalikan ringkasan scan terakhir, atau nil bila belum ada.
+func (a *AppService) GetLastScan() *model.LastScanSummary {
+	return store.LoadLastScan(a.dataDir)
+}
+
+// OpenRecycleBin membuka folder Recycle Bin Windows di Explorer.
+func (a *AppService) OpenRecycleBin() error {
+	cmd := exec.Command("explorer.exe", "shell:RecycleBinFolder")
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("gagal membuka Recycle Bin: %w", err)
+	}
+	_ = cmd.Process.Release()
+	return nil
 }
 
 // GetTestMode mengembalikan status mode uji
