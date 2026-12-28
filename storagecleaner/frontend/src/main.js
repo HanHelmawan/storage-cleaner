@@ -134,8 +134,9 @@ function onScanProgress(event) {
   }
 
   if (event.FilesScanned !== undefined) {
+    const phaseLabel = event.Phase === "quick" ? "Pemindaian cepat" : "Pemindaian mendalam";
     document.getElementById("progress-text").textContent =
-      `Memindai... ${event.FilesScanned} file`;
+      `${phaseLabel}... ${event.FilesScanned} file`;
   }
 }
 
@@ -573,7 +574,7 @@ async function startScan() {
   try {
     const opts = {
       Drive: state.drives[0]?.Letter || "C",
-      PhaseQuick: false,
+      PhaseQuick: true,
       PhaseDeep: true,
       TopNCount: 500,
       MinFileSize: 100 * 1024 * 1024,

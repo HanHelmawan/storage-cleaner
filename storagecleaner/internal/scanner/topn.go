@@ -46,10 +46,11 @@ func NewTopN(maxSize int) *TopN {
 	}
 }
 
-// Add menambahkan atau update entry jika melewati threshold
-func (t *TopN) Add(path, name string, sizeBytes int64, hidden bool, lastModUnix int64) {
+// Add menambahkan atau update entry jika melewati threshold.
+// Mengembalikan true jika entry sekarang berada di top-N.
+func (t *TopN) Add(path, name string, sizeBytes int64, hidden bool, lastModUnix int64) bool {
 	if sizeBytes <= 0 {
-		return
+		return false
 	}
 
 	t.mu.Lock()
@@ -66,14 +67,17 @@ func (t *TopN) Add(path, name string, sizeBytes int64, hidden bool, lastModUnix 
 	// Jika heap belum penuh, tambahkan langsung
 	if len(t.heap) < t.maxSize {
 		heap.Push(&t.heap, entry)
-		return
+		return true
 	}
 
 	// Jika heap penuh dan entry lebih besar dari min, replace
 	if len(t.heap) > 0 && entry.sizeBytes > t.heap[0].sizeBytes {
 		heap.Pop(&t.heap)
 		heap.Push(&t.heap, entry)
+		return true
 	}
+
+	return false
 }
 
 // Get mengembalikan copy dari heap (sorted by size desc)

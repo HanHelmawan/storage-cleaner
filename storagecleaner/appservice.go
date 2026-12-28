@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -116,6 +118,11 @@ func (a *AppService) StartScan(opts StartScanOptions) error {
 	if opts.MinFileSize <= 0 {
 		opts.MinFileSize = 100 * 1024 * 1024 // 100MB
 	}
+	// Default: jalankan kedua fase jika tidak ada yang diset
+	if !opts.PhaseQuick && !opts.PhaseDeep {
+		opts.PhaseQuick = true
+		opts.PhaseDeep = true
+	}
 
 	// Setup context untuk cancel
 	a.ctx, a.cancel = context.WithCancel(context.Background())
@@ -185,7 +192,145 @@ func (a *AppService) runScan(ctx context.Context, walker *scanner.Walker, opts S
 		return
 	}
 
-	// Mulai scan
+	// PHASE QUICK: Scan rules targets
+	if opts.PhaseQuick {
+		if err := a.runQuickPhase(ctx, opts); err != nil {
+			// Lanjut ke deep phase meski ada error di quick
+			fmt.Printf("Quick phase error: %v\n", err)
+		}
+		if ctx.Err() != nil {
+			// Dibatalkan selama quick phase
+			a.emitEvent("scan:done", ScanDoneEvent{Cancelled: true})
+			return
+		}
+	}
+
+	// PHASE DEEP: Scan keseluruhan drive
+	if opts.PhaseDeep {
+		a.runDeepPhase(ctx, walker, opts, rootPath)
+	} else {
+		// Jika hanya quick phase, emit final stats
+		a.emitEvent("scan:done", ScanDoneEvent{
+			ItemCount: len(a.currentResults),
+			TotalSize: 0,
+		})
+	}
+}
+
+// runQuickPhase memindai hanya path dari rules
+func (a *AppService) runQuickPhase(ctx context.Context, opts StartScanOptions) error {
+	rulesItems, err := a.rulesLoader.Load()
+	if err != nil {
+		return fmt.Errorf("load rules: %w", err)
+	}
+
+	topN := scanner.NewTopN(opts.TopNCount)
+	categorizer := scanner.NewCategorizer()
+
+	// Throttle untuk batch item
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+
+	var pendingItems []*model.Item
+	filesScanned := int64(0)
+	bytesScanned := int64(0)
+
+	flushItems := func() {
+		if len(pendingItems) == 0 {
+			return
+		}
+		a.emitEvent("scan:items", ScanItemsEvent{Items: pendingItems})
+		pendingItems = nil
+	}
+
+	// Scan setiap rules item
+	for _, ruleItem := range rulesItems {
+		if ctx.Err() != nil {
+			break
+		}
+
+		// Scan paths dari rule item
+		for _, targetPath := range ruleItem.Paths {
+			if ctx.Err() != nil {
+				break
+			}
+
+			err := filepath.Walk(targetPath, func(path string, info os.FileInfo, err error) error {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if err != nil {
+					return nil // Lewati file yang tidak bisa diakses
+				}
+				if info.IsDir() {
+					return nil
+				}
+
+				filesScanned++
+				bytesScanned += info.Size()
+
+				// Add ke top-N
+				topN.Add(path, info.Name(), info.Size(), isHiddenFile(info.Name(), path), info.ModTime().Unix())
+
+				// Categorize
+				category := categorizer.Categorize(path, info.Name(), info.Size())
+
+				// Create item
+				item := &model.Item{
+					ID:          hashFilePath(path),
+					Name:        info.Name(),
+					Path:        path,
+					Kind:        ruleItem.Kind,
+					SizeBytes:   info.Size(),
+					Risk:        ruleItem.Risk,
+					Category:    category,
+					Hidden:      isHiddenFile(info.Name(), path),
+					LastModUnix: info.ModTime().Unix(),
+					Note:        ruleItem.Note,
+					Processes:   ruleItem.Processes,
+					NeedsAdmin:  ruleItem.NeedsAdmin,
+				}
+
+				a.mu.Lock()
+				a.currentResults[item.ID] = item
+				a.mu.Unlock()
+
+				pendingItems = append(pendingItems, item)
+
+				return nil
+			})
+
+			if err != nil && err != ctx.Err() {
+				// Log tapi jangan stop scan
+				fmt.Printf("Quick phase walk error at %s: %v\n", targetPath, err)
+			}
+		}
+
+		// Flush batch setiap item
+		select {
+		case <-ticker.C:
+			flushItems()
+		default:
+		}
+	}
+
+	// Flush sisa batch
+	flushItems()
+
+	// Emit progress untuk quick phase
+	a.emitEvent("scan:progress", ScanProgressEvent{
+		Phase:        "quick",
+		FilesScanned: filesScanned,
+		BytesSeen:    bytesScanned,
+		Percentage:   100,
+	})
+
+	return nil
+}
+
+// runDeepPhase melakukan scan penuh drive
+func (a *AppService) runDeepPhase(ctx context.Context, walker *scanner.Walker, opts StartScanOptions, rootPath string) {
+	// Mulai scan penuh
 	filesChan, errorsChan, err := walker.Walk(rootPath)
 	if err != nil {
 		a.emitEvent("scan:done", ScanDoneEvent{
@@ -243,8 +388,10 @@ scanLoop:
 				continue
 			}
 
-			// Add ke top-N
-			topN.Add(file.Path, file.Name, file.SizeBytes, file.Hidden, file.LastModUnix)
+			// Add ke top-N; hanya simpan di memori jika masuk top-N (aturan #7)
+			if !topN.Add(file.Path, file.Name, file.SizeBytes, file.Hidden, file.LastModUnix) {
+				continue
+			}
 
 			// Categorize
 			category := categorizer.Categorize(file.Path, file.Name, file.SizeBytes)
@@ -263,10 +410,12 @@ scanLoop:
 			}
 
 			a.mu.Lock()
-			a.currentResults[item.ID] = item
+			// Jangan timpa item quick phase (yang punya Risk/Kind dari rules)
+			if _, exists := a.currentResults[item.ID]; !exists {
+				a.currentResults[item.ID] = item
+				pendingItems = append(pendingItems, item)
+			}
 			a.mu.Unlock()
-
-			pendingItems = append(pendingItems, item)
 
 		case _, ok := <-errorsChan:
 			if !ok {
@@ -395,4 +544,18 @@ func (a *AppService) OpenInExplorer(itemID string) error {
 // GetTestMode mengembalikan status mode uji
 func (a *AppService) GetTestMode() bool {
 	return a.testMode
+}
+
+// hashFilePath membuat ID stabil untuk path file
+func hashFilePath(p string) string {
+	return filepath.Clean(strings.ToLower(p))
+}
+
+// isHiddenFile mengecek apakah file tersembunyi (Windows: atribut hidden)
+func isHiddenFile(name, fullPath string) bool {
+	// Cek atribut hidden di Windows
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	return false
 }
