@@ -340,3 +340,85 @@ func TestAppServiceQuickPhaseOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestAppServiceHiddenDetection(t *testing.T) {
+	root := makeTestRoot(t, 5)
+	hiddenPath := filepath.Join(root, ".secret-file")
+	if err := os.WriteFile(hiddenPath, make([]byte, 2048), 0o644); err != nil {
+		t.Fatalf("WriteFile hidden: %v", err)
+	}
+
+	svc := NewAppService(root)
+	result := runScanAndWait(t, svc, StartScanOptions{
+		Drive:       "C",
+		PhaseQuick:  false,
+		PhaseDeep:   true,
+		TopNCount:   50,
+		MinFileSize: 1,
+	})
+	if result.Error != "" {
+		t.Fatalf("scan error: %s", result.Error)
+	}
+
+	foundHidden := false
+	for _, it := range svc.GetResults(GetResultsOptions{Limit: 100}) {
+		if it.Name == ".secret-file" {
+			foundHidden = true
+			if !it.Hidden {
+				t.Errorf("file %s seharusnya terdeteksi Hidden=true", it.Name)
+			}
+		} else if it.Hidden {
+			t.Errorf("file biasa %s seharusnya Hidden=false", it.Name)
+		}
+	}
+	if !foundHidden {
+		t.Error("file tersembunyi .secret-file tidak ditemukan di hasil scan")
+	}
+}
+
+func TestAppServiceCancelActiveScan(t *testing.T) {
+	root := makeTestRoot(t, 200)
+	svc := NewAppService(root)
+
+	done := make(chan ScanDoneEvent, 1)
+	svc.emit = func(name string, data any) {
+		if name == "scan:done" {
+			if d, ok := data.(ScanDoneEvent); ok {
+				select {
+				case done <- d:
+				default:
+				}
+			}
+		}
+	}
+
+	if err := svc.StartScan(StartScanOptions{
+		Drive:       "C",
+		PhaseQuick:  false,
+		PhaseDeep:   true,
+		TopNCount:   200,
+		MinFileSize: 1,
+	}); err != nil {
+		t.Fatalf("StartScan: %v", err)
+	}
+
+	// Batalkan segera; jika scan belum selesai, error harus nil dan merespons < 1s.
+	_ = svc.CancelScan()
+	cancelStart := time.Now()
+	select {
+	case ev := <-done:
+		if elapsed := time.Since(cancelStart); elapsed >= time.Second {
+			t.Errorf("respons pembatalan terlalu lambat: %v", elapsed)
+		}
+		if ev.Error != "" {
+			t.Errorf("scan setelah cancel tidak boleh error: %s", ev.Error)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout menunggu scan:done setelah CancelScan")
+	}
+
+	// Setelah berhenti, CancelScan lagi harus mengembalikan error.
+	if err := svc.CancelScan(); err == nil {
+		t.Error("CancelScan setelah scan selesai harus error")
+	}
+}
