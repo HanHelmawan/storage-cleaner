@@ -21,6 +21,8 @@ func init() {
 	application.RegisterEvent[ScanProgressEvent]("scan:progress")
 	application.RegisterEvent[ScanDoneEvent]("scan:done")
 	application.RegisterEvent[ScanItemsEvent]("scan:items")
+	application.RegisterEvent[CleanProgressEvent]("clean:progress")
+	application.RegisterEvent[CleanDoneEvent]("clean:done")
 }
 
 // main function serves as the application's entry point. It initializes the application, creates a window,

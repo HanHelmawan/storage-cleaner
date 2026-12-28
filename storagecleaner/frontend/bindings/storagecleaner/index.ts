@@ -7,6 +7,8 @@ export {
 };
 
 export type {
+    CleanDoneEvent,
+    CleanProgressEvent,
     GetResultsOptions,
     ScanDoneEvent,
     ScanItemsEvent,

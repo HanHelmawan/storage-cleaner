@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,5 +70,69 @@ func TestLoaderWithTestRootLoadsMatchingTargets(t *testing.T) {
 	}
 	if !foundTemp {
 		t.Error("target user-temp tidak termuat")
+	}
+}
+
+func TestAllTargetsHavePlainLanguageExplanation(t *testing.T) {
+	root := t.TempDir()
+	// Buat semua folder yang mungkin dipakai target statis/virtual di test-root.
+	for _, rel := range []string{
+		"Temp",
+		"Windows\\Temp",
+		"ProgramData\\Microsoft\\Windows\\WER",
+		"AppData\\Local\\CrashDumps",
+		"AppData\\Local\\npm-cache",
+		"AppData\\Local\\pip\\Cache",
+		"AppData\\Local\\Composer",
+		"AppData\\Local\\NuGet\\v3-cache",
+		"AppData\\Local\\D3DSCache",
+		"AppData\\Local\\AMD\\DxCache",
+		"AppData\\Local\\Arduino15\\staging\\packages",
+		"AppData\\Local\\Steam\\htmlcache",
+		"AppData\\Roaming\\Code\\Cache",
+		"AppData\\Roaming\\discord\\Cache",
+		"AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cache",
+		"AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Cache",
+	} {
+		if err := os.MkdirAll(filepath.Join(root, rel), 0o755); err != nil {
+			t.Fatalf("MkdirAll %s: %v", rel, err)
+		}
+	}
+
+	items, err := NewLoaderWithTestRoot(root).Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(items) == 0 {
+		t.Fatal("tidak ada target termuat")
+	}
+	for _, it := range items {
+		if strings.TrimSpace(it.What) == "" {
+			t.Errorf("target %s tidak punya field what", it.ID)
+		}
+		if strings.TrimSpace(it.Safe) == "" {
+			t.Errorf("target %s tidak punya field safe", it.ID)
+		}
+	}
+}
+
+func TestRulesJSONEveryTargetHasWhatAndSafe(t *testing.T) {
+	var rf RulesFile
+	if err := json.Unmarshal(RulesJSON, &rf); err != nil {
+		t.Fatalf("parse embedded rules.json: %v", err)
+	}
+	if len(rf.Targets) == 0 {
+		t.Fatal("rules.json tidak punya target")
+	}
+	for _, tg := range rf.Targets {
+		if strings.TrimSpace(tg.What) == "" {
+			t.Errorf("target %s tidak punya field what di rules.json", tg.ID)
+		}
+		if strings.TrimSpace(tg.Safe) == "" {
+			t.Errorf("target %s tidak punya field safe di rules.json", tg.ID)
+		}
+		if strings.TrimSpace(tg.Name) == "" || strings.TrimSpace(tg.Risk) == "" {
+			t.Errorf("target %s tidak lengkap (name/risk)", tg.ID)
+		}
 	}
 }

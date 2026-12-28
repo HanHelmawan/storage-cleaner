@@ -35,6 +35,8 @@ type Item struct {
 	Hidden      bool   // Atribut Hidden
 	LastModUnix int64  // Unix timestamp terakhir diubah
 	Note        string // Penjelasan awam
+	What        string // "Apa ini?" dalam bahasa awam
+	Safe        string // "Aman dihapus?" dalam bahasa awam
 	Processes   []string // Proses yang harus ditutup untuk pembersihan berhasil
 	NeedsAdmin  bool   // Butuh Administrator
 }
@@ -53,16 +55,59 @@ type ScanProgress struct {
 type CleanDetail struct {
 	ItemID string
 	Path   string
-	Status string // "success", "skipped", "failed"
+	Status string // "success", "skipped", "failed", "simulated"
 	Reason string
 }
 
 // CleanReport adalah ringkasan hasil pembersihan.
 type CleanReport struct {
-	Simulated bool
+	Simulated  bool
+	Mode       string // "recycle" atau "permanent"
 	FreedBytes int64
 	Deleted    int
 	Skipped    int
 	Failed     int
 	Details    []CleanDetail
+}
+
+// Settings adalah pengaturan aplikasi yang disimpan di settings.json.
+type Settings struct {
+	AdvancedMode          bool   `json:"advancedMode"`
+	SimulateByDefault     bool   `json:"simulateByDefault"`
+	BigFileThresholdBytes int64  `json:"bigFileThresholdBytes"`
+	Language              string `json:"language"`
+	OnboardingDone        bool   `json:"onboardingDone"`
+}
+
+// DefaultSettings mengembalikan pengaturan awal yang aman.
+func DefaultSettings() Settings {
+	return Settings{
+		AdvancedMode:          false,
+		SimulateByDefault:     true,
+		BigFileThresholdBytes: 100 * 1024 * 1024,
+		Language:              "id",
+		OnboardingDone:        false,
+	}
+}
+
+// HistoryEntry adalah ringkasan satu aksi pembersihan untuk riwayat.
+type HistoryEntry struct {
+	Time       string `json:"time"` // RFC3339
+	Mode       string `json:"mode"`
+	Simulated  bool   `json:"simulated"`
+	FreedBytes int64  `json:"freedBytes"`
+	Deleted    int    `json:"deleted"`
+	Skipped    int    `json:"skipped"`
+	Failed     int    `json:"failed"`
+	ItemCount  int    `json:"itemCount"`
+	DurationMs int64  `json:"durationMs"`
+}
+
+// LastScanSummary adalah ringkasan scan terakhir (bukan daftar file).
+type LastScanSummary struct {
+	Time      string `json:"time"` // RFC3339
+	Drive     string `json:"drive"`
+	ItemCount int    `json:"itemCount"`
+	TotalSize int64  `json:"totalSize"`
+	TestMode  bool   `json:"testMode"`
 }

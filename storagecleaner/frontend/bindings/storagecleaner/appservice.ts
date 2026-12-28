@@ -26,10 +26,38 @@ export function CancelScan(): $CancellablePromise<void> {
 }
 
 /**
+ * CompleteOnboarding menandai bahwa onboarding sudah pernah dilihat.
+ */
+export function CompleteOnboarding(): $CancellablePromise<void> {
+    return $Call.ByID(3633971812);
+}
+
+/**
+ * GetHistory mengembalikan riwayat pembersihan (terbaru lebih dulu).
+ */
+export function GetHistory(): $CancellablePromise<model$0.HistoryEntry[] | null> {
+    return $Call.ByID(258093614);
+}
+
+/**
+ * GetLastScan mengembalikan ringkasan scan terakhir, atau nil bila belum ada.
+ */
+export function GetLastScan(): $CancellablePromise<model$0.LastScanSummary | null> {
+    return $Call.ByID(264700063);
+}
+
+/**
  * GetResults mengembalikan items hasil scan
  */
 export function GetResults(opts: $models.GetResultsOptions): $CancellablePromise<(model$0.Item | null)[] | null> {
     return $Call.ByID(2269020020, opts);
+}
+
+/**
+ * GetSettings mengembalikan pengaturan aplikasi saat ini.
+ */
+export function GetSettings(): $CancellablePromise<model$0.Settings> {
+    return $Call.ByID(3018893939);
 }
 
 /**
@@ -51,6 +79,35 @@ export function ListDrives(): $CancellablePromise<model$0.DriveInfo[] | null> {
  */
 export function OpenInExplorer(itemID: string): $CancellablePromise<void> {
     return $Call.ByID(265471154, itemID);
+}
+
+/**
+ * OpenRecycleBin membuka folder Recycle Bin Windows di Explorer.
+ */
+export function OpenRecycleBin(): $CancellablePromise<void> {
+    return $Call.ByID(3091977660);
+}
+
+/**
+ * PreviewClean memvalidasi apa yang akan dihapus berdasarkan ID tanpa mengubah apa pun.
+ */
+export function PreviewClean(ids: string[] | null, mode: string): $CancellablePromise<model$0.CleanReport> {
+    return $Call.ByID(3323880227, ids, mode);
+}
+
+/**
+ * RunClean menjalankan pembersihan berdasarkan ID item.
+ * mode: "recycle" (default) atau "permanent"; simulate=true tidak mengubah file.
+ */
+export function RunClean(ids: string[] | null, mode: string, simulate: boolean): $CancellablePromise<model$0.CleanReport> {
+    return $Call.ByID(429321568, ids, mode, simulate);
+}
+
+/**
+ * SaveSettings menyimpan pengaturan ke settings.json dan memperbarui cache.
+ */
+export function SaveSettings(s: model$0.Settings): $CancellablePromise<void> {
+    return $Call.ByID(3784651466, s);
 }
 
 /**

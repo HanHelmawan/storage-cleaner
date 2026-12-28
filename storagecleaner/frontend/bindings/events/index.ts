@@ -9,6 +9,16 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "clean:done".
+ */
+export const CleanDone = "clean:done";
+
+/**
+ * Name of the custom event "clean:progress".
+ */
+export const CleanProgress = "clean:progress";
+
+/**
  * Name of the custom event "scan:done".
  */
 export const ScanDone = "scan:done";

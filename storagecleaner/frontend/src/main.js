@@ -3,7 +3,15 @@
  */
 
 import { call, on } from "./api.js";
-import { formatSize, formatDate, formatPercent } from "./format.js";
+import {
+  formatSize,
+  formatDate,
+  formatPercent,
+  formatDateTime,
+  selectSafeItems,
+  filterItems,
+  humanError,
+} from "./format.js";
 
 // State
 let state = {
@@ -13,7 +21,50 @@ let state = {
   selectedItems: new Set(),
   categoryStats: {},
   testMode: false,
+  cleanMode: "recycle",
+  cleanIds: [],
+  cleanRunning: false,
+  cleanSimulate: true,
+  cleanReport: null,
+  smartFlow: false,
+  smartScanning: false,
+  settings: {
+    AdvancedMode: false,
+    SimulateByDefault: true,
+    BigFileThresholdBytes: 100 * 1024 * 1024,
+    Language: "id",
+    OnboardingDone: false,
+  },
+  onboardingStep: 1,
 };
+
+/**
+ * Tampilkan pesan kesalahan ramah pengguna (bukan alert teknis).
+ */
+function showError(err, context = "umum") {
+  const info = humanError(err, context);
+  document.getElementById("error-title").textContent = info.title;
+  document.getElementById("error-text").innerHTML =
+    `<div>${escapeHtml(info.message)}</div><div class="text-muted">${escapeHtml(info.hint)}</div>`;
+  document.getElementById("error-banner").style.display = "flex";
+}
+
+function hideError() {
+  document.getElementById("error-banner").style.display = "none";
+}
+
+const RISK_LABELS = {
+  safe: "Aman",
+  review: "Periksa dulu",
+  hidden: "Tersembunyi",
+  protected: "Terlindungi",
+};
+
+function riskBadge(item) {
+  const risk = item.Risk || "review";
+  const label = RISK_LABELS[risk] || risk;
+  return `<span class="risk-badge ${escapeHtml(risk)}">${escapeHtml(label)}</span>`;
+}
 
 /**
  * Initialize application
@@ -24,8 +75,18 @@ async function init() {
   // Setup event listeners
   setupEventListeners();
 
+  // Muat pengaturan dulu (mode lanjutan, onboarding)
+  try {
+    const loaded = await call("GetSettings");
+    if (loaded) state.settings = loaded;
+  } catch (err) {
+    console.warn("Could not load settings:", err);
+  }
+  applySettingsToUI();
+
   // Load initial data
   await loadDrives();
+  await loadLastScan();
 
   // Check test mode
   try {
@@ -37,12 +98,91 @@ async function init() {
     console.warn("Could not get test mode:", err);
   }
 
+  // Onboarding saat pertama dibuka
+  if (!state.settings.OnboardingDone) {
+    openOnboarding();
+  }
+
   // Setup progress and done event listeners
   on("scan:progress", onScanProgress);
   on("scan:items", onScanItems);
   on("scan:done", onScanDone);
+  on("clean:progress", onCleanProgress);
+  on("clean:done", onCleanDone);
 
   console.log("✅ Application initialized");
+}
+
+/**
+ * Terapkan pengaturan ke UI (Mode Lanjutan, ambang, tombol permanen).
+ */
+function applySettingsToUI() {
+  const advanced = !!state.settings.AdvancedMode;
+  const toggle = document.getElementById("advanced-mode-toggle");
+  if (toggle) toggle.checked = advanced;
+
+  const advOptions = document.getElementById("advanced-options");
+  if (advOptions) advOptions.style.display = advanced ? "flex" : "none";
+
+  const permBtn = document.getElementById("permanent-btn");
+  if (permBtn) permBtn.style.display = advanced ? "inline-flex" : "none";
+
+  const mb = Math.max(1, Math.round((state.settings.BigFileThresholdBytes || 0) / (1024 * 1024)));
+  const thresholdInput = document.getElementById("big-file-threshold-mb");
+  if (thresholdInput && !thresholdInput.matches(":focus")) {
+    thresholdInput.value = String(mb || 100);
+  }
+}
+
+async function saveSettings() {
+  try {
+    await call("SaveSettings", state.settings);
+  } catch (err) {
+    console.warn("SaveSettings failed:", err);
+    showError(err, "umum");
+  }
+}
+
+function openOnboarding() {
+  state.onboardingStep = 1;
+  renderOnboardingStep();
+  document.getElementById("onboarding-modal").style.display = "flex";
+}
+
+function renderOnboardingStep() {
+  for (let i = 1; i <= 3; i++) {
+    const el = document.getElementById(`onboarding-step-${i}`);
+    if (el) el.style.display = i === state.onboardingStep ? "block" : "none";
+  }
+  const nextBtn = document.getElementById("onboarding-next-btn");
+  nextBtn.textContent = state.onboardingStep >= 3 ? "Mulai" : "Lanjut";
+}
+
+async function finishOnboarding() {
+  document.getElementById("onboarding-modal").style.display = "none";
+  state.settings.OnboardingDone = true;
+  try {
+    await call("CompleteOnboarding");
+  } catch (err) {
+    console.warn("CompleteOnboarding failed:", err);
+  }
+}
+
+async function loadLastScan() {
+  try {
+    const summary = await call("GetLastScan");
+    const el = document.getElementById("last-scan-info");
+    if (!el) return;
+    if (summary && summary.Time) {
+      el.textContent =
+        `Pindai terakhir: ${formatDateTime(summary.Time)} • ` +
+        `${summary.ItemCount ?? 0} item, ${formatSize(summary.TotalSize || 0)}`;
+    } else {
+      el.textContent = "Belum ada pemindaian tersimpan.";
+    }
+  } catch (err) {
+    console.warn("GetLastScan failed:", err);
+  }
 }
 
 /**
@@ -54,7 +194,7 @@ async function loadDrives() {
     renderDrives();
   } catch (err) {
     console.error("Failed to load drives:", err);
-    alert("Gagal memuat daftar drive: " + err);
+    showError(err, "load");
   }
 }
 
@@ -135,8 +275,21 @@ function onScanProgress(event) {
 
   if (event.FilesScanned !== undefined) {
     const phaseLabel = event.Phase === "quick" ? "Pemindaian cepat" : "Pemindaian mendalam";
-    document.getElementById("progress-text").textContent =
-      `${phaseLabel}... ${event.FilesScanned} file`;
+    const text = `${phaseLabel}... ${event.FilesScanned} file`;
+    document.getElementById("progress-text").textContent = text;
+    if (state.smartScanning) {
+      document.getElementById("smart-progress-text").textContent = text;
+      const smartBar = document.getElementById("smart-progress-bar");
+      const smartPercent = document.getElementById("smart-progress-percent");
+      if (typeof event.Percentage === "number" && event.Percentage >= 0) {
+        smartBar.classList.remove("indeterminate");
+        smartBar.style.width = event.Percentage + "%";
+        smartPercent.textContent = event.Percentage + "%";
+      } else {
+        smartBar.classList.add("indeterminate");
+        smartPercent.textContent = "";
+      }
+    }
   }
 }
 
@@ -188,18 +341,41 @@ function onScanDone(event) {
   document.getElementById("scan-progress-container").style.display = "none";
   document.getElementById("progress-bar").classList.remove("indeterminate");
 
+  const wasSmart = state.smartScanning;
+  state.smartScanning = false;
+  if (wasSmart) {
+    document.getElementById("smart-progress-container").style.display = "none";
+    document.getElementById("smart-scan-btn").disabled = false;
+  }
+
   if (event.Cancelled) {
-    alert("🛑 Pemindaian dibatalkan");
+    if (!wasSmart) showError(new Error("Pemindaian dibatalkan"), "scan");
   } else if (event.Error) {
-    alert("❌ Error: " + event.Error);
+    showError(new Error(event.Error), "scan");
   } else {
-    alert(
-      `✅ Pemindaian selesai!\n${event.ItemCount} item, ${formatSize(event.TotalSize)}`
-    );
+    if (!wasSmart) {
+      // Ringkasan singkat ditampilkan di dasbor, bukan alert yang mengganggu.
+      document.getElementById("last-scan-info").textContent =
+        `Pemindaian selesai: ${event.ItemCount} item, ${formatSize(event.TotalSize)}`;
+    }
   }
 
   // Re-enable rescan button
   document.getElementById("rescan-btn").disabled = false;
+
+  // Alur Pembersihan Cerdas: otomatis pilih item Aman lalu buka Tinjau.
+  if (wasSmart && !event.Cancelled && !event.Error) {
+    const safeItems = selectSafeItems(state.scanResults);
+    if (safeItems.length === 0) {
+      showError(
+        new Error("Tidak ada file aman yang bisa dibersihkan saat ini."),
+        "scan"
+      );
+      return;
+    }
+    const ids = safeItems.map((i) => i.ID);
+    openReview("recycle", ids, true);
+  }
 }
 
 /**
@@ -231,10 +407,11 @@ function renderFilesTable() {
   top10.forEach((item) => {
     const row = document.createElement("tr");
     const id = escapeHtml(item.ID);
+    const isProtected = item.Risk === "protected";
     row.innerHTML = `
-      <td><input type="checkbox" class="file-checkbox" data-id="${id}" ${state.selectedItems.has(item.ID) ? "checked" : ""} /></td>
+      <td><input type="checkbox" class="file-checkbox" data-id="${id}" ${state.selectedItems.has(item.ID) ? "checked" : ""} ${isProtected ? "disabled title=\"Item terlindungi tidak dapat dihapus\"" : ""} /></td>
       <td>
-        <div class="file-name">${escapeHtml(item.Name)}</div>
+        <div class="file-name">${escapeHtml(item.Name)}${riskBadge(item)}</div>
         <div class="file-path">${escapeHtml(item.Path)}</div>
       </td>
       <td>${formatDate(item.LastModUnix)}</td>
@@ -265,7 +442,7 @@ async function openInExplorer(itemId) {
     await call("OpenInExplorer", itemId);
   } catch (err) {
     console.error("OpenInExplorer failed:", err);
-    alert("Gagal membuka Explorer: " + err);
+    showError(err, "explorer");
   }
 }
 
@@ -395,6 +572,10 @@ function polarToCartesian(cx, cy, radius, angle) {
  */
 function onFileCheckboxChange(event) {
   const id = event.target.dataset.id;
+  if (event.target.disabled) {
+    event.target.checked = false;
+    return;
+  }
   if (event.target.checked) {
     state.selectedItems.add(id);
   } else {
@@ -449,18 +630,65 @@ function switchPage(page) {
     dashboard: "Dasbor Penyimpanan",
     explore: "Jelajah File",
     large: "File Besar",
+    smart: "Pembersih Cerdas",
+    history: "Riwayat & Sampah",
+  };
+  const descriptions = {
+    dashboard: "Lihat penggunaan disk dan hapus file sampah",
+    explore: "Jelajahi file per kategori",
+    large: "File dan folder dengan ukuran terbesar",
+    smart: "Pindai, tinjau, lalu bersihkan file sampah dengan aman",
+    history: "Catatan pembersihan dan akses Recycle Bin",
   };
   document.getElementById("page-title").textContent = titles[page] || "Storage Cleaner";
-  document.getElementById("page-desc").textContent =
-    page === "dashboard"
-      ? "Lihat penggunaan disk dan hapus file sampah"
-      : page === "explore"
-        ? "Jelajahi file per kategori"
-        : "File dan folder dengan ukuran terbesar";
+  document.getElementById("page-desc").textContent = descriptions[page] || "";
 
   // Update table if large files
   if (page === "large") {
     renderLargeFilesTable();
+  }
+  if (page === "history") {
+    renderHistory();
+  }
+}
+
+/**
+ * Render halaman Riwayat & Sampah dari history.json.
+ */
+async function renderHistory() {
+  const tbody = document.getElementById("history-tbody");
+  tbody.innerHTML = '<tr><td colspan="5" class="text-muted">Memuat riwayat...</td></tr>';
+  try {
+    const entries = (await call("GetHistory")) || [];
+    if (entries.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="text-muted">Belum ada riwayat pembersihan.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = "";
+    entries.forEach((e) => {
+      const modeLabel = e.Simulated
+        ? "Simulasi"
+        : e.Mode === "permanent"
+          ? "Hapus permanen"
+          : "Recycle Bin";
+      const statusParts = [];
+      if (e.Deleted) statusParts.push(`${e.Deleted} berhasil`);
+      if (e.Skipped) statusParts.push(`${e.Skipped} dilewati`);
+      if (e.Failed) statusParts.push(`${e.Failed} gagal`);
+      const row = document.createElement("tr");
+      row.innerHTML = `
+        <td>${escapeHtml(formatDateTime(e.Time))}</td>
+        <td>${escapeHtml(modeLabel)}</td>
+        <td>${escapeHtml(formatSize(e.FreedBytes || 0))}</td>
+        <td>${escapeHtml(e.ItemCount ?? 0)}</td>
+        <td>${escapeHtml(statusParts.join(", ") || "-")}</td>
+      `;
+      tbody.appendChild(row);
+    });
+  } catch (err) {
+    console.error("GetHistory failed:", err);
+    tbody.innerHTML = '<tr><td colspan="5" class="text-muted">Gagal memuat riwayat.</td></tr>';
+    showError(err, "load");
   }
 }
 
@@ -485,10 +713,11 @@ function renderLargeFilesTable() {
   top20.forEach((item) => {
     const row = document.createElement("tr");
     const id = escapeHtml(item.ID);
+    const isProtected = item.Risk === "protected";
     row.innerHTML = `
-      <td><input type="checkbox" class="file-checkbox-large" data-id="${id}" ${state.selectedItems.has(item.ID) ? "checked" : ""} /></td>
+      <td><input type="checkbox" class="file-checkbox-large" data-id="${id}" ${state.selectedItems.has(item.ID) ? "checked" : ""} ${isProtected ? "disabled title=\"Item terlindungi tidak dapat dihapus\"" : ""} /></td>
       <td>
-        <div class="file-name">${escapeHtml(item.Name)}</div>
+        <div class="file-name">${escapeHtml(item.Name)}${riskBadge(item)}</div>
         <div class="file-path">${escapeHtml(item.Path)}</div>
       </td>
       <td>${formatDate(item.LastModUnix)}</td>
@@ -534,6 +763,7 @@ function setupEventListeners() {
   if (selectAll) {
     selectAll.addEventListener("change", (e) => {
       document.querySelectorAll(".file-checkbox").forEach((cb) => {
+        if (cb.disabled) return;
         cb.checked = e.target.checked;
         cb.dispatchEvent(new Event("change"));
       });
@@ -544,10 +774,373 @@ function setupEventListeners() {
   if (selectAllLarge) {
     selectAllLarge.addEventListener("change", (e) => {
       document.querySelectorAll(".file-checkbox-large").forEach((cb) => {
+        if (cb.disabled) return;
         cb.checked = e.target.checked;
         cb.dispatchEvent(new Event("change"));
       });
     });
+  }
+
+  document.getElementById("review-btn").addEventListener("click", () => openReview("recycle"));
+  document.getElementById("recycle-btn").addEventListener("click", () => openReview("recycle"));
+  document.getElementById("permanent-btn").addEventListener("click", () => {
+    if (!state.settings.AdvancedMode) return;
+    openReview("permanent");
+  });
+  document.getElementById("review-cancel-btn").addEventListener("click", closeCleanModal);
+  document.getElementById("review-confirm-btn").addEventListener("click", confirmClean);
+  document.getElementById("clean-close-btn").addEventListener("click", closeCleanModal);
+  document.getElementById("simulate-checkbox").addEventListener("change", (e) => {
+    state.cleanSimulate = e.target.checked;
+    updateConfirmButton();
+  });
+  document.getElementById("permanent-confirm-checkbox").addEventListener("change", updateConfirmButton);
+
+  // Mode Lanjutan
+  document.getElementById("advanced-mode-toggle").addEventListener("change", (e) => {
+    state.settings.AdvancedMode = e.target.checked;
+    applySettingsToUI();
+    saveSettings();
+  });
+  document.getElementById("deep-scan-toggle").addEventListener("change", (e) => {
+    state.settings.DeepScan = e.target.checked;
+    saveSettings();
+  });
+  document.getElementById("big-file-threshold-mb").addEventListener("change", (e) => {
+    const mb = Math.max(1, Number(e.target.value) || 100);
+    state.settings.BigFileThresholdBytes = mb * 1024 * 1024;
+    saveSettings();
+  });
+
+  // Pembersihan Cerdas
+  document.getElementById("smart-scan-btn").addEventListener("click", startSmartClean);
+  document.getElementById("smart-cancel-btn").addEventListener("click", cancelScan);
+
+  // Riwayat
+  document.getElementById("open-recycle-bin-btn").addEventListener("click", async () => {
+    try {
+      await call("OpenRecycleBin");
+    } catch (err) {
+      showError(err, "explorer");
+    }
+  });
+
+  // Onboarding
+  document.getElementById("onboarding-next-btn").addEventListener("click", () => {
+    if (state.onboardingStep >= 3) {
+      finishOnboarding();
+    } else {
+      state.onboardingStep += 1;
+      renderOnboardingStep();
+    }
+  });
+  document.getElementById("onboarding-skip-btn").addEventListener("click", finishOnboarding);
+
+  // Error banner
+  document.getElementById("error-close-btn").addEventListener("click", hideError);
+
+  // Pencarian Ctrl+K
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      document.getElementById("search-input").focus();
+      document.getElementById("search-input").select();
+    } else if (e.key === "Escape") {
+      hideSearchResults();
+    }
+  });
+  document.getElementById("search-input").addEventListener("input", (e) => {
+    renderSearchResults(e.target.value);
+  });
+  document.addEventListener("click", (e) => {
+    const box = document.querySelector(".search-box");
+    if (box && !box.contains(e.target)) hideSearchResults();
+  });
+}
+
+/**
+ * Mulai alur Pembersihan Cerdas: Pindai → Tinjau → Bersihkan.
+ */
+async function startSmartClean() {
+  if (state.scanning) return;
+  state.smartFlow = true;
+  state.smartScanning = true;
+
+  const bar = document.getElementById("smart-progress-bar");
+  bar.classList.remove("indeterminate");
+  bar.style.width = "0%";
+  document.getElementById("smart-progress-percent").textContent = "0%";
+  document.getElementById("smart-progress-text").textContent = "Memindai...";
+  document.getElementById("smart-progress-container").style.display = "flex";
+  document.getElementById("smart-scan-btn").disabled = true;
+
+  try {
+    await startScan();
+  } catch (err) {
+    state.smartScanning = false;
+    document.getElementById("smart-progress-container").style.display = "none";
+    document.getElementById("smart-scan-btn").disabled = false;
+    showError(err, "scan");
+  }
+}
+
+let searchMatches = [];
+
+function renderSearchResults(query) {
+  const box = document.getElementById("search-results");
+  searchMatches = filterItems(state.scanResults, query).slice(0, 20);
+  if (!String(query || "").trim()) {
+    hideSearchResults();
+    return;
+  }
+  if (searchMatches.length === 0) {
+    box.innerHTML = '<div class="search-empty text-muted">Tidak ada file yang cocok.</div>';
+    box.style.display = "block";
+    return;
+  }
+  box.innerHTML = "";
+  searchMatches.forEach((item) => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "search-result";
+    row.innerHTML = `
+      <span class="file-name">${escapeHtml(item.Name)}</span>
+      <span class="file-path">${escapeHtml(item.Path)}</span>
+      <span class="file-size">${escapeHtml(formatSize(item.SizeBytes || 0))}</span>
+    `;
+    row.addEventListener("click", () => {
+      if (item.Risk !== "protected") {
+        state.selectedItems.add(item.ID);
+        updateActionBar();
+        renderFilesTable();
+        renderLargeFilesTable();
+      }
+      hideSearchResults();
+    });
+    box.appendChild(row);
+  });
+  box.style.display = "block";
+}
+
+function hideSearchResults() {
+  const box = document.getElementById("search-results");
+  if (box) box.style.display = "none";
+}
+
+/**
+ * Buka layar Tinjau untuk item terpilih.
+ * UI hanya mengirim ID item; path tidak pernah dikirim ke backend.
+ */
+async function openReview(mode, idsOverride = null, smart = false) {
+  if (state.cleanRunning) return;
+  const ids = idsOverride || [...state.selectedItems];
+  if (ids.length === 0) return;
+
+  state.cleanMode = mode;
+  state.cleanIds = ids;
+  if (!smart) state.smartFlow = false;
+  // Simulasi selalu aktif secara default saat layar Tinjau dibuka.
+  document.getElementById("simulate-checkbox").checked = true;
+  state.cleanSimulate = true;
+  state.cleanReport = null;
+
+  const permanent = mode === "permanent";
+  document.getElementById("permanent-confirm-wrap").style.display = permanent ? "block" : "none";
+  document.getElementById("permanent-confirm-checkbox").checked = false;
+
+  document.getElementById("review-mode-info").textContent = permanent
+    ? "Mode: Hapus permanen. File tidak masuk Recycle Bin dan tidak bisa dipulihkan."
+    : "Mode: Pindah ke Recycle Bin (default). File masih bisa dipulihkan dari Recycle Bin.";
+
+  // Tampilkan daftar item terpilih dari hasil scan.
+  const listEl = document.getElementById("review-list");
+  listEl.innerHTML = "";
+  let totalSize = 0;
+  state.cleanIds.forEach((id) => {
+    const item = state.scanResults.find((i) => i.ID === id);
+    if (!item) return;
+    totalSize += item.SizeBytes || 0;
+    const row = document.createElement("div");
+    row.className = "review-row";
+    const what = item.What ? `<div class="review-explain"><strong>Apa ini?</strong> ${escapeHtml(item.What)}</div>` : "";
+    const safe = item.Safe ? `<div class="review-explain"><strong>Aman dihapus?</strong> ${escapeHtml(item.Safe)}</div>` : "";
+    row.innerHTML = `
+      <div>
+        <div class="file-name">${escapeHtml(item.Name)}${riskBadge(item)}</div>
+        <div class="file-path">${escapeHtml(item.Path)}</div>
+        ${what}${safe}
+      </div>
+      <div class="file-size">${formatSize(item.SizeBytes)}</div>
+    `;
+    listEl.appendChild(row);
+  });
+  document.getElementById("review-summary").textContent =
+    `${state.cleanIds.length} item dipilih (${formatSize(totalSize)})`;
+
+  // Minta pratinjau dari core (tanpa mengubah apa pun).
+  try {
+    const preview = await call("PreviewClean", state.cleanIds, mode);
+    state.previewReport = preview;
+    const info = document.getElementById("review-mode-info");
+    info.textContent +=
+      ` Perkiraan: ${preview.Deleted ?? 0} akan diproses, ${preview.Skipped ?? 0} dilewati, ` +
+      `${preview.Failed ?? 0} gagal, ${formatSize(preview.FreedBytes || 0)}.`;
+  } catch (err) {
+    console.error("PreviewClean failed:", err);
+  }
+
+  updateConfirmButton();
+  document.getElementById("review-panel").style.display = "block";
+  document.getElementById("clean-progress-panel").style.display = "none";
+  document.getElementById("clean-summary-panel").style.display = "none";
+  document.getElementById("clean-modal").style.display = "flex";
+}
+
+function updateConfirmButton() {
+  const btn = document.getElementById("review-confirm-btn");
+  const permanent = state.cleanMode === "permanent";
+  const confirmCb = document.getElementById("permanent-confirm-checkbox");
+  btn.disabled = permanent && !confirmCb.checked;
+
+  const simulate = document.getElementById("simulate-checkbox").checked;
+  if (simulate) {
+    btn.textContent = "Mulai Simulasi";
+    btn.className = "btn btn-primary";
+  } else if (permanent) {
+    btn.textContent = "Hapus Permanen";
+    btn.className = "btn btn-danger";
+  } else {
+    btn.textContent = "Pindahkan ke Recycle Bin";
+    btn.className = "btn btn-secondary";
+  }
+}
+
+async function confirmClean() {
+  if (state.cleanRunning) return;
+  const simulate = document.getElementById("simulate-checkbox").checked;
+  const mode = state.cleanMode;
+  if (mode === "permanent" && !state.settings.AdvancedMode) {
+    return;
+  }
+  if (mode === "permanent" && !document.getElementById("permanent-confirm-checkbox").checked) {
+    return;
+  }
+
+  state.cleanRunning = true;
+  state.cleanSimulate = simulate;
+  state.cleanReport = null;
+
+  document.getElementById("review-panel").style.display = "none";
+  document.getElementById("clean-summary-panel").style.display = "none";
+  document.getElementById("clean-progress-panel").style.display = "block";
+  document.getElementById("clean-progress-text").textContent = simulate
+    ? "Mensimulasikan..."
+    : "Membersihkan...";
+  document.getElementById("clean-progress-percent").textContent = "0%";
+  document.getElementById("clean-progress-bar").style.width = "0%";
+
+  try {
+    // UI hanya mengirim ID item ke core.
+    const report = await call("RunClean", state.cleanIds, mode, simulate);
+    showCleanSummary(report);
+  } catch (err) {
+    console.error("RunClean failed:", err);
+    state.cleanRunning = false;
+    closeCleanModal();
+    showError(err, "clean");
+  } finally {
+    state.cleanRunning = false;
+  }
+}
+
+function onCleanProgress(event) {
+  if (!state.cleanRunning) return;
+  const total = event.Total || state.cleanIds.length || 1;
+  const index = event.Index || 0;
+  const percent = Math.min(100, Math.round((index / total) * 100));
+  document.getElementById("clean-progress-bar").style.width = percent + "%";
+  document.getElementById("clean-progress-percent").textContent = percent + "%";
+  const statusText =
+    event.Status === "success"
+      ? "dihapus"
+      : event.Status === "simulated"
+        ? "disimulasikan"
+        : event.Status === "skipped"
+          ? "dilewati"
+          : "gagal";
+  document.getElementById("clean-progress-text").textContent =
+    `${index}/${total} • ${event.Status ? statusText : "memproses"}`;
+}
+
+function onCleanDone(event) {
+  if (!event || !event.Report) return;
+  state.cleanReport = event.Report;
+  if (state.cleanRunning) {
+    showCleanSummary(event.Report);
+  }
+}
+
+function showCleanSummary(report) {
+  state.cleanRunning = false;
+  document.getElementById("review-panel").style.display = "none";
+  document.getElementById("clean-progress-panel").style.display = "none";
+  document.getElementById("clean-summary-panel").style.display = "block";
+
+  const simulated = !!report.Simulated;
+  document.getElementById("clean-summary-title").textContent = simulated
+    ? "Hasil Simulasi"
+    : "Pembersihan Selesai";
+  document.getElementById("clean-summary-note").textContent = simulated
+    ? "Simulasi selesai. Tidak ada file yang diubah atau dihapus."
+    : "File yang diproses sudah dipindahkan atau dihapus sesuai mode.";
+
+  const stats = [
+    { value: formatSize(report.FreedBytes || 0), label: simulated ? "Ruang yang bisa kembali" : "Ruang kembali" },
+    { value: report.Deleted ?? 0, label: simulated ? "Akan diproses" : "Berhasil" },
+    { value: report.Skipped ?? 0, label: "Dilewati" },
+    { value: report.Failed ?? 0, label: "Gagal" },
+  ];
+  document.getElementById("clean-summary-stats").innerHTML = stats
+    .map(
+      (s) =>
+        `<div class="clean-stat"><span class="stat-value">${escapeHtml(s.value)}</span><span class="stat-label">${escapeHtml(s.label)}</span></div>`
+    )
+    .join("");
+
+  const detailsEl = document.getElementById("clean-details-list");
+  detailsEl.innerHTML = "";
+  const statusLabels = {
+    success: "Berhasil",
+    simulated: "Simulasi",
+    skipped: "Dilewati",
+    failed: "Gagal",
+  };
+  (report.Details || []).forEach((d) => {
+    const row = document.createElement("div");
+    row.className = "review-row";
+    row.innerHTML = `
+      <div>
+        <div class="file-path">${escapeHtml(d.Path || d.ItemID || "")}</div>
+        ${d.Reason ? `<span class="review-reason">${escapeHtml(d.Reason)}</span>` : ""}
+      </div>
+      <div>${escapeHtml(statusLabels[d.Status] || d.Status || "")}</div>
+    `;
+    detailsEl.appendChild(row);
+  });
+}
+
+function closeCleanModal() {
+  if (state.cleanRunning) return;
+  document.getElementById("clean-modal").style.display = "none";
+  document.getElementById("review-panel").style.display = "block";
+  document.getElementById("clean-progress-panel").style.display = "none";
+  document.getElementById("clean-summary-panel").style.display = "none";
+  if (state.smartFlow) {
+    state.smartFlow = false;
+    state.smartScanning = false;
+    state.selectedItems.clear();
+    updateActionBar();
+    renderFilesTable();
   }
 }
 
@@ -557,10 +1150,14 @@ function setupEventListeners() {
 async function startScan() {
   if (state.scanning) return;
 
+  const triggeredBySmart = state.smartScanning;
   state.scanning = true;
   state.scanResults = [];
   state.categoryStats = {};
   state.selectedItems.clear();
+  if (!triggeredBySmart) {
+    state.smartFlow = false;
+  }
 
   // Show progress bar
   const progressBar = document.getElementById("progress-bar");
@@ -572,20 +1169,31 @@ async function startScan() {
   document.getElementById("rescan-btn").disabled = true;
 
   try {
+    const advanced = !!state.settings.AdvancedMode;
+    const deepToggle = document.getElementById("deep-scan-toggle");
     const opts = {
       Drive: state.drives[0]?.Letter || "C",
       PhaseQuick: true,
-      PhaseDeep: true,
+      // Scan mendalam hanya di Mode Lanjutan (atau bila toggle deep aktif).
+      PhaseDeep: advanced && (triggeredBySmart ? !!deepToggle?.checked : true),
       TopNCount: 500,
-      MinFileSize: 100 * 1024 * 1024,
+      MinFileSize:
+        advanced && state.settings.BigFileThresholdBytes > 0
+          ? state.settings.BigFileThresholdBytes
+          : 100 * 1024 * 1024,
     };
     await call("StartScan", opts);
   } catch (err) {
     console.error("Scan error:", err);
-    alert("Error starting scan: " + err);
     state.scanning = false;
+    state.smartScanning = false;
     document.getElementById("scan-progress-container").style.display = "none";
+    if (triggeredBySmart) {
+      document.getElementById("smart-progress-container").style.display = "none";
+      document.getElementById("smart-scan-btn").disabled = false;
+    }
     document.getElementById("rescan-btn").disabled = false;
+    showError(err, "scan");
   }
 }
 

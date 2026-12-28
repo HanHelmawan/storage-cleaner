@@ -13,24 +13,31 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"storagecleaner/internal/cleaner"
 	"storagecleaner/internal/model"
 	"storagecleaner/internal/rules"
 	"storagecleaner/internal/safety"
 	"storagecleaner/internal/scanner"
+	"storagecleaner/internal/store"
 	"storagecleaner/internal/winsys"
 )
 
 // AppService adalah service utama yang diekpos ke frontend
 type AppService struct {
 	mu             sync.Mutex
+	cleanMu        sync.Mutex
 	ctx            context.Context
 	cancel         context.CancelFunc
 	walker         *scanner.Walker
 	currentResults map[string]*model.Item // ID -> Item (dibatasi top-N)
 	guard          *safety.Guard
 	rulesLoader    *rules.Loader
+	cleaner        *cleaner.Service
 	testMode       bool
 	testRoot       string
+	dataDir        string
+	logger         *store.Logger
+	settings       model.Settings
 	emit           func(name string, data any) // hook untuk test; nil = event Wails
 }
 
@@ -47,13 +54,27 @@ func NewAppService(testRoot string) *AppService {
 		rulesLoader = rules.NewLoader()
 	}
 
+	dataDir := store.DataDir(testRoot)
+	logger := store.NewLogger(dataDir)
+	settings, err := store.LoadSettings(dataDir)
+	if err != nil {
+		_ = logger.Logf("settings.json tidak bisa dibaca, memakai default: %v", err)
+	}
+
 	return &AppService{
 		ctx:            context.Background(),
 		currentResults: make(map[string]*model.Item),
 		guard:          guard,
 		rulesLoader:    rulesLoader,
-		testMode:       testRoot != "",
-		testRoot:       testRoot,
+		cleaner: &cleaner.Service{
+			Guard:  guard,
+			Logger: logger,
+		},
+		testMode: testRoot != "",
+		testRoot: testRoot,
+		dataDir:  dataDir,
+		logger:   logger,
+		settings: settings,
 	}
 }
 
@@ -116,7 +137,12 @@ func (a *AppService) StartScan(opts StartScanOptions) error {
 		opts.TopNCount = 500
 	}
 	if opts.MinFileSize <= 0 {
-		opts.MinFileSize = 100 * 1024 * 1024 // 100MB
+		if a.testMode {
+			// Mode uji memakai file dummy kecil; ambang 100MB akan menyembunyikan semuanya.
+			opts.MinFileSize = 1
+		} else {
+			opts.MinFileSize = 100 * 1024 * 1024 // 100MB
+		}
 	}
 	// Default: jalankan kedua fase jika tidak ada yang diset
 	if !opts.PhaseQuick && !opts.PhaseDeep {
@@ -218,9 +244,8 @@ func (a *AppService) runScan(ctx context.Context, walker *scanner.Walker, opts S
 		a.runDeepPhase(ctx, walker, opts, rootPath)
 	} else {
 		// Jika hanya quick phase, emit final stats
-		a.mu.Lock()
-		itemCount := len(a.currentResults)
-		a.mu.Unlock()
+		itemCount, _ := a.summarizeResults()
+		a.saveLastScan(opts, itemCount)
 		a.emitEvent("scan:done", ScanDoneEvent{
 			ItemCount: itemCount,
 			TotalSize: quickBytes,
@@ -284,6 +309,10 @@ func (a *AppService) runQuickPhase(ctx context.Context, opts StartScanOptions) (
 			if ctx.Err() != nil {
 				break
 			}
+			// Validasi ulang dengan guard saat scan; target terlarang/di luar test-root dilewati.
+			if err := a.guard.Check(targetPath); err != nil {
+				continue
+			}
 
 			err := filepath.WalkDir(targetPath, func(path string, d fs.DirEntry, err error) error {
 				if ctx.Err() != nil {
@@ -345,6 +374,8 @@ func (a *AppService) runQuickPhase(ctx context.Context, opts StartScanOptions) (
 					Hidden:      hidden,
 					LastModUnix: info.ModTime().Unix(),
 					Note:        ruleItem.Note,
+					What:        ruleItem.What,
+					Safe:        ruleItem.Safe,
 					Processes:   ruleItem.Processes,
 					NeedsAdmin:  ruleItem.NeedsAdmin,
 				}
@@ -425,6 +456,11 @@ scanLoop:
 				continue
 			}
 
+			// Ambang ukuran minimum file besar (FR-15)
+			if file.SizeBytes < opts.MinFileSize {
+				continue
+			}
+
 			// Add ke top-N; hanya simpan di memori jika masuk top-N (aturan #7)
 			if !topN.Add(file.Path, file.Name, file.SizeBytes, file.Hidden, file.LastModUnix) {
 				continue
@@ -433,6 +469,11 @@ scanLoop:
 			// Categorize
 			category := categorizer.Categorize(file.Path, file.Name, file.SizeBytes)
 
+			risk := model.RiskReview
+			if file.Hidden {
+				risk = model.RiskHidden
+			}
+
 			// Create item (UI hanya menerima ID untuk aksi; path hanya tampilan)
 			item := &model.Item{
 				ID:          file.ID,
@@ -440,7 +481,7 @@ scanLoop:
 				Path:        file.Path,
 				Kind:        "file",
 				SizeBytes:   file.SizeBytes,
-				Risk:        model.RiskReview,
+				Risk:        risk,
 				Category:    category,
 				Hidden:      file.Hidden,
 				LastModUnix: file.LastModUnix,
@@ -494,14 +535,47 @@ scanLoop:
 
 	// Emit final stats
 	_, bytes := walker.Stats()
-	a.mu.Lock()
-	itemCount := len(a.currentResults)
-	a.mu.Unlock()
+	itemCount, _ := a.summarizeResults()
+	a.saveLastScan(opts, itemCount)
 
 	a.emitEvent("scan:done", ScanDoneEvent{
 		ItemCount: itemCount,
 		TotalSize: bytes,
 	})
+}
+
+// summarizeResults menghitung jumlah item dan total ukurannya saat ini.
+func (a *AppService) summarizeResults() (int, int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var total int64
+	for _, it := range a.currentResults {
+		total += it.SizeBytes
+	}
+	return len(a.currentResults), total
+}
+
+// saveLastScan menyimpan ringkasan scan terakhir (hanya agregat, tanpa daftar file).
+func (a *AppService) saveLastScan(opts StartScanOptions, itemCount int) {
+	_, totalSize := a.summarizeResults()
+	drive := "C"
+	if a.testRoot == "" {
+		drive = strings.ToUpper(strings.TrimSpace(opts.Drive))
+		drive = strings.TrimSuffix(strings.TrimSuffix(drive, "\\"), ":")
+		if len(drive) != 1 || drive[0] < 'A' || drive[0] > 'Z' {
+			drive = "C"
+		}
+	}
+	summary := model.LastScanSummary{
+		Time:      time.Now().UTC().Format(time.RFC3339),
+		Drive:     drive,
+		ItemCount: itemCount,
+		TotalSize: totalSize,
+		TestMode:  a.testMode,
+	}
+	if err := store.SaveLastScan(a.dataDir, summary); err != nil {
+		_ = a.logger.Logf("gagal menyimpan lastscan.json: %v", err)
+	}
 }
 
 // CancelScan membatalkan scan yang sedang berjalan
@@ -585,6 +659,131 @@ func (a *AppService) OpenInExplorer(itemID string) error {
 	cmd := exec.Command("explorer.exe", "/select,", item.Path)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("gagal membuka Explorer: %w", err)
+	}
+	_ = cmd.Process.Release()
+	return nil
+}
+
+// CleanProgressEvent adalah event progres pembersihan
+type CleanProgressEvent struct {
+	ItemID     string
+	Path       string
+	Status     string
+	Reason     string
+	FreedBytes int64
+	Index      int
+	Total      int
+}
+
+// CleanDoneEvent adalah event selesai pembersihan
+type CleanDoneEvent struct {
+	Report model.CleanReport
+}
+
+// resolveItem menerjemahkan ID dari UI menjadi Item hasil scan.
+func (a *AppService) resolveItem(id string) (*model.Item, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	item, ok := a.currentResults[id]
+	return item, ok
+}
+
+// PreviewClean memvalidasi apa yang akan dihapus berdasarkan ID tanpa mengubah apa pun.
+func (a *AppService) PreviewClean(ids []string, mode string) model.CleanReport {
+	a.cleanMu.Lock()
+	defer a.cleanMu.Unlock()
+	return a.cleaner.PreviewClean(ids, mode, a.resolveItem)
+}
+
+// RunClean menjalankan pembersihan berdasarkan ID item.
+// mode: "recycle" (default) atau "permanent"; simulate=true tidak mengubah file.
+func (a *AppService) RunClean(ids []string, mode string, simulate bool) model.CleanReport {
+	a.cleanMu.Lock()
+	defer a.cleanMu.Unlock()
+
+	a.cleaner.OnProgress = func(p cleaner.Progress) {
+		a.emitEvent("clean:progress", CleanProgressEvent{
+			ItemID:     p.ItemID,
+			Path:       p.Path,
+			Status:     p.Status,
+			Reason:     p.Reason,
+			FreedBytes: p.FreedBytes,
+			Index:      p.Index,
+			Total:      p.Total,
+		})
+	}
+	defer func() { a.cleaner.OnProgress = nil }()
+
+	started := time.Now()
+	report := a.cleaner.RunClean(ids, cleaner.Options{
+		Mode:     mode,
+		Simulate: simulate,
+	}, a.resolveItem)
+
+	entry := model.HistoryEntry{
+		Time:       started.UTC().Format(time.RFC3339),
+		Mode:       report.Mode,
+		Simulated:  report.Simulated,
+		FreedBytes: report.FreedBytes,
+		Deleted:    report.Deleted,
+		Skipped:    report.Skipped,
+		Failed:     report.Failed,
+		ItemCount:  len(report.Details),
+		DurationMs: time.Since(started).Milliseconds(),
+	}
+	if err := store.AppendHistory(a.dataDir, entry); err != nil {
+		_ = a.logger.Logf("gagal menyimpan history.json: %v", err)
+	}
+
+	a.emitEvent("clean:done", CleanDoneEvent{Report: report})
+	return report
+}
+
+// GetSettings mengembalikan pengaturan aplikasi saat ini.
+func (a *AppService) GetSettings() model.Settings {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.settings
+}
+
+// SaveSettings menyimpan pengaturan ke settings.json dan memperbarui cache.
+func (a *AppService) SaveSettings(s model.Settings) error {
+	if err := store.SaveSettings(a.dataDir, s); err != nil {
+		return fmt.Errorf("gagal menyimpan pengaturan: %w", err)
+	}
+	if normalized, err := store.LoadSettings(a.dataDir); err == nil {
+		s = normalized
+	}
+	a.mu.Lock()
+	a.settings = s
+	a.mu.Unlock()
+	return nil
+}
+
+// CompleteOnboarding menandai bahwa onboarding sudah pernah dilihat.
+func (a *AppService) CompleteOnboarding() error {
+	a.mu.Lock()
+	s := a.settings
+	a.mu.Unlock()
+	s.OnboardingDone = true
+	return a.SaveSettings(s)
+}
+
+// GetHistory mengembalikan riwayat pembersihan (terbaru lebih dulu).
+func (a *AppService) GetHistory() []model.HistoryEntry {
+	return store.LoadHistory(a.dataDir)
+}
+
+// GetLastScan mengembalikan ringkasan scan terakhir, atau nil bila belum ada.
+func (a *AppService) GetLastScan() *model.LastScanSummary {
+	return store.LoadLastScan(a.dataDir)
+}
+
+// OpenRecycleBin membuka folder Recycle Bin Windows di Explorer.
+func (a *AppService) OpenRecycleBin() error {
+	cmd := exec.Command("explorer.exe", "shell:RecycleBinFolder")
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("gagal membuka Recycle Bin: %w", err)
 	}
 	_ = cmd.Process.Release()
 	return nil
