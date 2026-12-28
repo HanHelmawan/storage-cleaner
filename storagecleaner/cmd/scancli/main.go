@@ -81,7 +81,8 @@ scanLoop:
 		select {
 		case file, ok := <-filesChan:
 			if !ok {
-				break scanLoop
+				filesChan = nil
+				break
 			}
 			if file != nil {
 				allFiles = append(allFiles, *file)
@@ -89,6 +90,7 @@ scanLoop:
 
 		case err, ok := <-errorsChan:
 			if !ok {
+				errorsChan = nil
 				break
 			}
 			if err != nil {
@@ -98,6 +100,9 @@ scanLoop:
 		case <-ticker.C:
 			fp, bs := walker.Stats()
 			fmt.Printf("\r📊 Files: %d | Bytes: %.2f GB | Errors: %d", fp, float64(bs)/1e9, len(scanErrors))
+		}
+		if filesChan == nil && errorsChan == nil {
+			break scanLoop
 		}
 	}
 

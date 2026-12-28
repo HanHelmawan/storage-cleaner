@@ -6,13 +6,18 @@
 import * as model$0 from "./internal/model/models.js";
 
 /**
- * GetResults mengembalikan hasil scan dengan opsional filter
+ * GetResultsOptions adalah opsi untuk GetResults
  */
 export interface GetResultsOptions {
     /**
      * Filter by category: "video", "app", "doc", "cache", "other"
      */
     "Category": string;
+
+    /**
+     * Filter by risk: "safe", "review", "hidden", "protected"
+     */
+    "Risk": string;
 
     /**
      * "size", "name", "date"
@@ -23,6 +28,11 @@ export interface GetResultsOptions {
      * Default 100
      */
     "Limit": number;
+
+    /**
+     * Default 0 (untuk halaman)
+     */
+    "Offset": number;
 }
 
 /**
@@ -50,6 +60,10 @@ export interface ScanProgressEvent {
     "FilesScanned": number;
     "BytesSeen": number;
     "CurrentDir": string;
+
+    /**
+     * -1 = belum bisa dihitung (indeterminate)
+     */
     "Percentage": number;
 }
 

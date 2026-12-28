@@ -22,6 +22,7 @@ func SetLowThreadPriority() error {
 	// Get current thread handle
 	handle, err := windows.GetCurrentThread()
 	if err != nil {
+		runtime.UnlockOSThread()
 		return fmt.Errorf("GetCurrentThread: %w", err)
 	}
 
@@ -32,6 +33,7 @@ func SetLowThreadPriority() error {
 	// Call SetThreadPriority(hThread, THREAD_PRIORITY_BELOW_NORMAL)
 	ret, _, err := procSetThreadPriority.Call(uintptr(handle), uintptr(priority))
 	if ret == 0 {
+		runtime.UnlockOSThread()
 		return fmt.Errorf("SetThreadPriority: %w", err)
 	}
 
@@ -40,6 +42,9 @@ func SetLowThreadPriority() error {
 
 // RestoreThreadPriority restores normal thread priority and unlocks the OS thread.
 func RestoreThreadPriority() error {
+	// Always unlock the OS thread even if restoring priority fails.
+	defer runtime.UnlockOSThread()
+
 	// Restore to normal priority
 	const THREAD_PRIORITY_NORMAL = 0
 
@@ -52,9 +57,6 @@ func RestoreThreadPriority() error {
 	if ret == 0 {
 		return fmt.Errorf("SetThreadPriority restore: %w", err)
 	}
-
-	// Unlock OS thread
-	runtime.UnlockOSThread()
 
 	return nil
 }

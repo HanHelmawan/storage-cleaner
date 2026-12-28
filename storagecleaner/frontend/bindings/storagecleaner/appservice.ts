@@ -47,7 +47,7 @@ export function ListDrives(): $CancellablePromise<model$0.DriveInfo[] | null> {
 }
 
 /**
- * OpenInExplorer membuka file di Explorer (stub untuk sekarang)
+ * OpenInExplorer membuka file di Explorer. UI hanya mengirim ID, bukan path.
  */
 export function OpenInExplorer(itemID: string): $CancellablePromise<void> {
     return $Call.ByID(265471154, itemID);
