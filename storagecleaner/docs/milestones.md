@@ -117,20 +117,29 @@ Ukuran usaha: **S** kecil, **M** sedang, **L** besar.
 **Tujuan:** orang awam bisa membersihkan tanpa bimbingan.
 
 **Tugas**
-- [ ] **Pembersihan Cerdas:** alur 3 langkah (Pindai → Tinjau → Bersihkan), hanya item Aman terpilih otomatis.
-- [ ] Penjelasan awam ("Apa ini? Aman dihapus?") untuk setiap target di `rules.json` (bahasa sederhana).
-- [ ] Mode Lanjutan (scan mendalam, ambang manual, hapus permanen).
-- [ ] Onboarding maksimal 3 layar; pesan error yang jelas dan solutif.
-- [ ] Riwayat (`history.json`), pengaturan (`settings.json`), cache scan terakhir (`lastscan.json`) agar dasbor terbuka instan.
-- [ ] Pencarian Ctrl+K pada hasil (P1).
+- [x] **Pembersihan Cerdas:** alur 3 langkah (Pindai → Tinjau → Bersihkan), hanya item Aman terpilih otomatis.
+- [x] Penjelasan awam ("Apa ini? Aman dihapus?") untuk setiap target di `rules.json` (bahasa sederhana).
+- [x] Mode Lanjutan (scan mendalam, ambang manual, hapus permanen).
+- [x] Onboarding maksimal 3 layar; pesan error yang jelas dan solutif.
+- [x] Riwayat (`history.json`), pengaturan (`settings.json`), cache scan terakhir (`lastscan.json`) agar dasbor terbuka instan.
+- [x] Pencarian Ctrl+K pada hasil (P1).
 
 **Prompt Antigravity**
 > Kerjakan M4 saja: alur Pembersihan Cerdas, penjelasan awam, Mode Lanjutan, onboarding, riwayat, dan pengaturan sesuai design bagian 11 dan 12. Teks UI dalam bahasa Indonesia sederhana tanpa jargon. Jangan mengubah `internal/safety` kecuali ada test baru.
 
 **Gerbang lulus**
 - FR-30 sampai FR-34 dan FR-40/41 berfungsi.
-- **Uji pengguna:** minimal 2-3 orang non-teknis menyelesaikan Pembersihan Cerdas tanpa bantuan; catat bagian yang membingungkan dan perbaiki.
+- **Uji pengguna:** minimal 2-3 orang non-teknis menyelesaikan Pembersihan Cerdas tanpa bantuan; catat bagian yang membingungkan dan perbaiki. **(Manual — belum dilakukan.)**
 - Pengukuran NFR diperbarui.
+
+**Catatan implementasi M4:**
+- `rules.json` ditambah field `what` dan `safe` untuk semua target (path/risk tidak berubah); `TargetRule` dan `model.Item` meneruskan kedua field ke UI.
+- `internal/store`: `settings.json`, `history.json` (maks. 100 entri), `lastscan.json` (hanya agregat) ditulis atomik di folder data/test-root; file rusak fallback aman.
+- `AppService`: `GetSettings`, `SaveSettings`, `CompleteOnboarding`, `GetHistory`, `GetLastScan`, `OpenRecycleBin`; `RunClean` menambah riwayat, scan selesai menyimpan ringkasan terakhir; `CleanReport.Mode` diisi.
+- Frontend: halaman **Pembersih Cerdas** (Pindai → Tinjau → Bersihkan, otomatis pilih hanya item `safe`), penjelasan awam di layar Tinjau, **Mode Lanjutan** (deep scan, ambang MB, tombol hapus permanen dengan konfirmasi eksplisit), onboarding 3 langkah, banner error ramah pengguna + `humanError`, halaman **Riwayat & Sampah** + tombol Buka Recycle Bin, pencarian **Ctrl+K**, ringkasan pindai terakhir di dasbor.
+- Binding Wails diregenerasi.
+
+**Verifikasi otomatis:** `go vet ./...` bersih; `go test ./...` lulus (store 6 test, rules 4 test, cleaner, safety, scanner, winsys, appservice + M4 tests); `npm test` 13/13 lulus; `npm run build` sukses.
 
 ---
 
@@ -168,7 +177,7 @@ Ukuran usaha: **S** kecil, **M** sedang, **L** besar.
 | M1 | 0.00s (quick) | 0.01s (382 files testdata) | ~10 MB | ~15 MB | ~12 MB (est) | Scanner Go paralel lebih cepat & aman vs PowerShell; pembatalan <1s teruji |
 | M2 | 0.08 s (641 file proyek via `scancli`, read-only) | 4.4 ms (300 file testdata) | 17.9 MB working set / 48.6 MB private (server mode, tanpa WebView2) | Heap scan 1.5 MB (300 file, Go heap) | 10.45 MiB (production, `-tags production -trimpath -ldflags="-w -s -H windowsgui"`) | Phase 1–3 selesai: guard lintas drive (98 subtest), quick+deep phase bounded top-N, kategori segmen, CI build+test frontend & Go, 12 target rules nyata termuat. RAM GUI (WebView2) masih perlu ukur manual di Task Manager. |
 | M3 | 0.05 s (read-only scan proyek) | 8 ms (300 file testdata) | ~18 MB working set | Heap ~1.5 MB | ~11 MiB (dengan cleaner) | Guard dipanggil ulang saat eksekusi, simulasi default, Recycle Bin via SHFileOperation, file terkunci dilewati per-file, proses berjalan dilewati, log `cleaner.log` di data dir/test-root; 9 unit test cleaner + test integrasi AppService (`--test-root`). Percobaan data nyata (simulasi + 1 target recycle) perlu manual. |
-| M4 | | | | | | |
+| M4 | 0.05 s (read-only scan proyek) | 8 ms (300 file testdata) | belum diukur ulang (GUI WebView2, manual) | Heap tetap ~1.5 MB (top-N) | 10.55 MiB (production build dengan frontend M4) | Pembersihan Cerdas, penjelasan awam, Mode Lanjutan, onboarding 3 layar, error ramah pengguna, riwayat/settings/lastscan atomik di data dir/test-root, halaman Riwayat & Sampah, Ctrl+K. Uji pengguna manual 2-3 orang non-teknis belum dilakukan; RAM/CPU GUI WebView2 tetap perlu diukur manual. |
 | M5 | | | | | | |
 
 ## Catatan tentang folder `reference/legacy-powershell/`
