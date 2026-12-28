@@ -482,8 +482,10 @@ func (a *AppService) CancelScan() error {
 // GetResultsOptions adalah opsi untuk GetResults
 type GetResultsOptions struct {
 	Category string // Filter by category: "video", "app", "doc", "cache", "other"
+	Risk     string // Filter by risk: "safe", "review", "hidden", "protected"
 	SortBy   string // "size", "name", "date"
 	Limit    int    // Default 100
+	Offset   int    // Default 0 (untuk halaman)
 }
 
 // GetResults mengembalikan items hasil scan
@@ -492,6 +494,9 @@ func (a *AppService) GetResults(opts GetResultsOptions) []*model.Item {
 	results := make([]*model.Item, 0, len(a.currentResults))
 	for _, item := range a.currentResults {
 		if opts.Category != "" && item.Category != opts.Category {
+			continue
+		}
+		if opts.Risk != "" && string(item.Risk) != opts.Risk {
 			continue
 		}
 		results = append(results, item)
@@ -516,6 +521,13 @@ func (a *AppService) GetResults(opts GetResultsOptions) []*model.Item {
 	if opts.Limit <= 0 {
 		opts.Limit = 100
 	}
+	if opts.Offset < 0 {
+		opts.Offset = 0
+	}
+	if opts.Offset >= len(results) {
+		return []*model.Item{}
+	}
+	results = results[opts.Offset:]
 	if len(results) > opts.Limit {
 		results = results[:opts.Limit]
 	}
@@ -546,9 +558,9 @@ func (a *AppService) GetTestMode() bool {
 	return a.testMode
 }
 
-// hashFilePath membuat ID stabil untuk path file
+// hashFilePath membuat ID opaque yang stabil untuk path file
 func hashFilePath(p string) string {
-	return filepath.Clean(strings.ToLower(p))
+	return scanner.ItemID(p)
 }
 
 // isHiddenFile mengecek apakah file tersembunyi (Windows: atribut hidden)

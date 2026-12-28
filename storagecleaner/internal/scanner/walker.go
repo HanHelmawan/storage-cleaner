@@ -2,6 +2,8 @@ package scanner
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -205,8 +207,17 @@ func (w *Walker) Stats() (filesProcessed, bytesSeen int64) {
 }
 
 func hashPath(p string) string {
-	// ID stabil per sesi: path ternormalisasi huruf kecil.
-	return filepath.Clean(strings.ToLower(p))
+	// ID stabil per sesi: hash opaque dari path ternormalisasi.
+	// Tidak membocorkan path mentah ke UI (aturan #2).
+	return ItemID(p)
+}
+
+// ItemID membuat ID opaque yang stabil dan unik untuk sebuah path.
+// Menggunakan SHA-256 dari path ternormalisasi, dipotong 16 hex char.
+func ItemID(p string) string {
+	norm := filepath.Clean(strings.ToLower(p))
+	sum := sha256.Sum256([]byte(norm))
+	return hex.EncodeToString(sum[:8])
 }
 
 func normalizePath(p string) string {
