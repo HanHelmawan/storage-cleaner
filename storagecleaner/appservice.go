@@ -116,7 +116,12 @@ func (a *AppService) StartScan(opts StartScanOptions) error {
 		opts.TopNCount = 500
 	}
 	if opts.MinFileSize <= 0 {
-		opts.MinFileSize = 100 * 1024 * 1024 // 100MB
+		if a.testMode {
+			// Mode uji memakai file dummy kecil; ambang 100MB akan menyembunyikan semuanya.
+			opts.MinFileSize = 1
+		} else {
+			opts.MinFileSize = 100 * 1024 * 1024 // 100MB
+		}
 	}
 	// Default: jalankan kedua fase jika tidak ada yang diset
 	if !opts.PhaseQuick && !opts.PhaseDeep {
@@ -279,6 +284,10 @@ func (a *AppService) runQuickPhase(ctx context.Context, opts StartScanOptions) (
 			if ctx.Err() != nil {
 				break
 			}
+			// Validasi ulang dengan guard saat scan; target terlarang/di luar test-root dilewati.
+			if err := a.guard.Check(targetPath); err != nil {
+				continue
+			}
 
 			err := filepath.WalkDir(targetPath, func(path string, d fs.DirEntry, err error) error {
 				if ctx.Err() != nil {
@@ -420,6 +429,11 @@ scanLoop:
 				continue
 			}
 
+			// Ambang ukuran minimum file besar (FR-15)
+			if file.SizeBytes < opts.MinFileSize {
+				continue
+			}
+
 			// Add ke top-N; hanya simpan di memori jika masuk top-N (aturan #7)
 			if !topN.Add(file.Path, file.Name, file.SizeBytes, file.Hidden, file.LastModUnix) {
 				continue
@@ -428,6 +442,11 @@ scanLoop:
 			// Categorize
 			category := categorizer.Categorize(file.Path, file.Name, file.SizeBytes)
 
+			risk := model.RiskReview
+			if file.Hidden {
+				risk = model.RiskHidden
+			}
+
 			// Create item (UI hanya menerima ID untuk aksi; path hanya tampilan)
 			item := &model.Item{
 				ID:          file.ID,
@@ -435,7 +454,7 @@ scanLoop:
 				Path:        file.Path,
 				Kind:        "file",
 				SizeBytes:   file.SizeBytes,
-				Risk:        model.RiskReview,
+				Risk:        risk,
 				Category:    category,
 				Hidden:      file.Hidden,
 				LastModUnix: file.LastModUnix,
