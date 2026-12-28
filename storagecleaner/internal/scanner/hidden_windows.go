@@ -8,9 +8,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// isHidden mendeteksi file tersembunyi dari atribut Hidden/System Windows,
+// IsHidden mendeteksi file tersembunyi dari atribut Hidden/System Windows,
 // ditambah konvensi dotfile gaya Unix.
-func isHidden(name, fullPath string) bool {
+func IsHidden(name, fullPath string) bool {
 	if strings.HasPrefix(name, ".") {
 		return true
 	}
@@ -23,4 +23,8 @@ func isHidden(name, fullPath string) bool {
 		return false
 	}
 	return attrs&windows.FILE_ATTRIBUTE_HIDDEN != 0 || attrs&windows.FILE_ATTRIBUTE_SYSTEM != 0
+}
+
+func isHidden(name, fullPath string) bool {
+	return IsHidden(name, fullPath)
 }

@@ -74,6 +74,12 @@ func TestCategorizer(t *testing.T) {
 		{"app exe", "C:\\apps", "app.exe", "app"},
 		{"doc pdf", "C:\\docs", "report.pdf", "doc"},
 		{"cache", "C:\\cache\\temp", "file.txt", "cache"},
+		{"cache npm-cache", "C:\\Users\\u\\AppData\\Local\\npm-cache\\abc", "data", "cache"},
+		{"cache log ext", "C:\\misc", "debug.log", "cache"},
+		{"cache tmp ext", "C:\\misc", "part.tmp", "cache"},
+		{"login not cache", "C:\\Users\\login\\pics", "logo.png", "video"},
+		{"blog not cache", "C:\\site\\blog", "post.pdf", "doc"},
+		{"catalog not cache", "C:\\site\\catalog", "archive.zip", "other"},
 		{"other", "C:\\misc", "random.zip", "other"},
 		{"program files", "C:\\Program Files\\app", "app.exe", "app"},
 	}

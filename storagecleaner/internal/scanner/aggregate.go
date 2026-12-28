@@ -57,10 +57,11 @@ func (a *Aggregate) Total() int64 {
 
 // Categorizer menentukan kategori file dari ekstensi/path
 type Categorizer struct {
-	videoExts    map[string]bool
-	appExts      map[string]bool
-	docExts      map[string]bool
-	cacheKeywords []string
+	videoExts     map[string]bool
+	appExts       map[string]bool
+	docExts       map[string]bool
+	cacheExts     map[string]bool
+	cacheSegments map[string]bool
 }
 
 // NewCategorizer membuat kategorizer baru
@@ -78,26 +79,36 @@ func NewCategorizer() *Categorizer {
 			".pdf": true, ".docx": true, ".doc": true, ".xlsx": true, ".xls": true,
 			".pptx": true, ".ppt": true, ".txt": true, ".rtf": true, ".odt": true,
 		},
-		cacheKeywords: []string{
-			"cache", "temp", "temporary", "logs", "log", "crashdump",
-			".cache", ".tmp", "staging",
+		cacheExts: map[string]bool{
+			".tmp": true, ".log": true, ".dmp": true,
+		},
+		cacheSegments: map[string]bool{
+			"cache": true, "temp": true, "temporary": true,
+			"logs": true, "log": true, "crashdumps": true, "crashdump": true,
+			".cache": true, "staging": true, "npm-cache": true,
+			"code cache": true, "gpucache": true, "cacheddata": true,
+			"d3dscache": true, "dxcache": true, "htmlcache": true,
 		},
 	}
 }
 
 // Categorize menentukan kategori file
 func (c *Categorizer) Categorize(path, name string, sizeBytes int64) string {
-	pathLower := strings.ToLower(path)
+	pathLower := strings.ReplaceAll(strings.ToLower(path), "/", "\\")
+	ext := strings.ToLower(filepath.Ext(name))
 
-	// Check cache keywords terlebih dahulu
-	for _, kw := range c.cacheKeywords {
-		if strings.Contains(pathLower, kw) {
+	// Check ekstensi file cache/temp terlebih dahulu
+	if c.cacheExts[ext] {
+		return "cache"
+	}
+
+	// Check segmen direktori cache/temp (bukan substring sembarang agar
+	// "login", "blog", "catalog", atau "logo.png" tidak salah masuk cache).
+	for _, seg := range strings.Split(pathLower, "\\") {
+		if c.cacheSegments[seg] {
 			return "cache"
 		}
 	}
-
-	// Check ekstensi
-	ext := strings.ToLower(filepath.Ext(name))
 
 	if c.videoExts[ext] {
 		return "video"
@@ -110,7 +121,7 @@ func (c *Categorizer) Categorize(path, name string, sizeBytes int64) string {
 	}
 
 	// Check program files
-	if strings.Contains(pathLower, "program files") {
+	if strings.Contains(pathLower, "\\program files\\") || strings.Contains(pathLower, "\\program files (x86)\\") {
 		return "app"
 	}
 

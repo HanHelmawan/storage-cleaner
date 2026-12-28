@@ -295,20 +295,48 @@ func TestAppServiceItemIDIsOpaque(t *testing.T) {
 
 func TestAppServiceQuickPhaseOnly(t *testing.T) {
 	root := makeTestRoot(t, 10)
-	svc := NewAppService(root)
+	tempDir := filepath.Join(root, "Temp")
+	if err := os.MkdirAll(tempDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll Temp: %v", err)
+	}
+	var wantBytes int64
+	for i := 0; i < 15; i++ {
+		data := make([]byte, 512*(i+1))
+		wantBytes += int64(len(data))
+		if err := os.WriteFile(filepath.Join(tempDir, fmt.Sprintf("t-%02d.tmp", i)), data, 0o644); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+	}
 
-	// Quick phase saja: rules targets di test-root mungkin tidak ada,
-	// tapi scan harus selesai tanpa error.
+	svc := NewAppService(root)
 	result := runScanAndWait(t, svc, StartScanOptions{
 		Drive:      "C",
 		PhaseQuick: true,
 		PhaseDeep:  false,
-		TopNCount:  50,
+		TopNCount:  5,
 	})
 	if result.Error != "" {
 		t.Fatalf("quick phase error: %s", result.Error)
 	}
 	if result.Cancelled {
 		t.Fatal("quick phase dibatalkan tanpa diminta")
+	}
+	if result.TotalSize != wantBytes {
+		t.Errorf("quick phase TotalSize = %d, want %d", result.TotalSize, wantBytes)
+	}
+	items := svc.GetResults(GetResultsOptions{Limit: 100})
+	if len(items) == 0 {
+		t.Fatal("quick phase seharusnya menemukan file di test-root/Temp")
+	}
+	if len(items) > 10 { // pruneResults menahan di <= 2*TopNCount
+		t.Errorf("quick phase tidak membatasi hasil: %d", len(items))
+	}
+	for _, it := range items {
+		if it.Kind != "file" {
+			t.Errorf("expected Kind=file, got %q", it.Kind)
+		}
+		if it.Category != "cache" {
+			t.Errorf("expected Category=cache for Temp file %s, got %q", it.Path, it.Category)
+		}
 	}
 }

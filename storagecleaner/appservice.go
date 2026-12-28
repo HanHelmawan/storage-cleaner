@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
+	"io/fs"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -193,8 +193,11 @@ func (a *AppService) runScan(ctx context.Context, walker *scanner.Walker, opts S
 	}
 
 	// PHASE QUICK: Scan rules targets
+	var quickBytes int64
 	if opts.PhaseQuick {
-		if err := a.runQuickPhase(ctx, opts); err != nil {
+		var err error
+		quickBytes, err = a.runQuickPhase(ctx, opts)
+		if err != nil {
 			// Lanjut ke deep phase meski ada error di quick
 			fmt.Printf("Quick phase error: %v\n", err)
 		}
@@ -210,24 +213,46 @@ func (a *AppService) runScan(ctx context.Context, walker *scanner.Walker, opts S
 		a.runDeepPhase(ctx, walker, opts, rootPath)
 	} else {
 		// Jika hanya quick phase, emit final stats
+		a.mu.Lock()
+		itemCount := len(a.currentResults)
+		a.mu.Unlock()
 		a.emitEvent("scan:done", ScanDoneEvent{
-			ItemCount: len(a.currentResults),
-			TotalSize: 0,
+			ItemCount: itemCount,
+			TotalSize: quickBytes,
 		})
 	}
 }
 
+// pruneResults membatasi currentResults ke top-N (aturan keras #7: jangan simpan semua file).
+func (a *AppService) pruneResults(maxItems int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.currentResults) <= maxItems*2 {
+		return
+	}
+	items := make([]*model.Item, 0, len(a.currentResults))
+	for _, item := range a.currentResults {
+		items = append(items, item)
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].SizeBytes > items[j].SizeBytes
+	})
+	for _, item := range items[maxItems:] {
+		delete(a.currentResults, item.ID)
+	}
+}
+
 // runQuickPhase memindai hanya path dari rules
-func (a *AppService) runQuickPhase(ctx context.Context, opts StartScanOptions) error {
+func (a *AppService) runQuickPhase(ctx context.Context, opts StartScanOptions) (int64, error) {
 	rulesItems, err := a.rulesLoader.Load()
 	if err != nil {
-		return fmt.Errorf("load rules: %w", err)
+		return 0, fmt.Errorf("load rules: %w", err)
 	}
 
 	topN := scanner.NewTopN(opts.TopNCount)
 	categorizer := scanner.NewCategorizer()
 
-	// Throttle untuk batch item
+	// Throttle untuk batch item dan progres (~10x/detik).
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -255,36 +280,64 @@ func (a *AppService) runQuickPhase(ctx context.Context, opts StartScanOptions) e
 				break
 			}
 
-			err := filepath.Walk(targetPath, func(path string, info os.FileInfo, err error) error {
+			err := filepath.WalkDir(targetPath, func(path string, d fs.DirEntry, err error) error {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
 				if err != nil {
-					return nil // Lewati file yang tidak bisa diakses
+					return nil // Lewati file/folder yang tidak bisa diakses
 				}
-				if info.IsDir() {
+				// Lewati reparse point / symlink (cegah loop & keluar test-root).
+				if d.Type()&fs.ModeSymlink != 0 {
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if d.IsDir() {
 					return nil
 				}
 
+				info, err := d.Info()
+				if err != nil {
+					return nil
+				}
+
+				hidden := isHiddenFile(d.Name(), path)
 				filesScanned++
 				bytesScanned += info.Size()
 
-				// Add ke top-N
-				topN.Add(path, info.Name(), info.Size(), isHiddenFile(info.Name(), path), info.ModTime().Unix())
+				// Throttle flush & progres di dalam walk agar UI tidak membeku.
+				select {
+				case <-ticker.C:
+					flushItems()
+					a.pruneResults(opts.TopNCount)
+					a.emitEvent("scan:progress", ScanProgressEvent{
+						Phase:        "quick",
+						FilesScanned: filesScanned,
+						BytesSeen:    bytesScanned,
+						CurrentDir:   filepath.Dir(path),
+						Percentage:   -1,
+					})
+				default:
+				}
 
-				// Categorize
-				category := categorizer.Categorize(path, info.Name(), info.Size())
+				// Hanya simpan jika masuk top-N (aturan keras #7).
+				if !topN.Add(path, d.Name(), info.Size(), hidden, info.ModTime().Unix()) {
+					return nil
+				}
 
-				// Create item
+				category := categorizer.Categorize(path, d.Name(), info.Size())
+
 				item := &model.Item{
 					ID:          hashFilePath(path),
-					Name:        info.Name(),
+					Name:        d.Name(),
 					Path:        path,
-					Kind:        ruleItem.Kind,
+					Kind:        "file",
 					SizeBytes:   info.Size(),
 					Risk:        ruleItem.Risk,
 					Category:    category,
-					Hidden:      isHiddenFile(info.Name(), path),
+					Hidden:      hidden,
 					LastModUnix: info.ModTime().Unix(),
 					Note:        ruleItem.Note,
 					Processes:   ruleItem.Processes,
@@ -305,17 +358,11 @@ func (a *AppService) runQuickPhase(ctx context.Context, opts StartScanOptions) e
 				fmt.Printf("Quick phase walk error at %s: %v\n", targetPath, err)
 			}
 		}
-
-		// Flush batch setiap item
-		select {
-		case <-ticker.C:
-			flushItems()
-		default:
-		}
 	}
 
-	// Flush sisa batch
+	// Flush sisa batch & batasi hasil akhir ke top-N.
 	flushItems()
+	a.pruneResults(opts.TopNCount)
 
 	// Emit progress untuk quick phase
 	a.emitEvent("scan:progress", ScanProgressEvent{
@@ -325,7 +372,7 @@ func (a *AppService) runQuickPhase(ctx context.Context, opts StartScanOptions) e
 		Percentage:   100,
 	})
 
-	return nil
+	return bytesScanned, nil
 }
 
 // runDeepPhase melakukan scan penuh drive
@@ -357,23 +404,8 @@ func (a *AppService) runDeepPhase(ctx context.Context, walker *scanner.Walker, o
 		pendingItems = nil
 	}
 
-	// pruneResults membatasi currentResults ke top-N (aturan: jangan simpan semua file).
 	pruneResults := func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if len(a.currentResults) <= opts.TopNCount*2 {
-			return
-		}
-		items := make([]*model.Item, 0, len(a.currentResults))
-		for _, item := range a.currentResults {
-			items = append(items, item)
-		}
-		sort.Slice(items, func(i, j int) bool {
-			return items[i].SizeBytes > items[j].SizeBytes
-		})
-		for _, item := range items[opts.TopNCount:] {
-			delete(a.currentResults, item.ID)
-		}
+		a.pruneResults(opts.TopNCount)
 	}
 
 scanLoop:
@@ -563,11 +595,7 @@ func hashFilePath(p string) string {
 	return scanner.ItemID(p)
 }
 
-// isHiddenFile mengecek apakah file tersembunyi (Windows: atribut hidden)
+// isHiddenFile mengecek apakah file tersembunyi (atribut Hidden/System Windows + dotfile)
 func isHiddenFile(name, fullPath string) bool {
-	// Cek atribut hidden di Windows
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	return false
+	return scanner.IsHidden(name, fullPath)
 }

@@ -53,13 +53,38 @@ func (g *Guard) Status(path string) (status string, err error) {
 		}
 	}
 
+	// Tolak penghapusan akar Users atau akar profil pengguna itu sendiri (exact match),
+	// sambil tetap mengizinkan folder cache aman di dalam AppData\Local / AppData\Roaming.
+	systemDrive := getSystemDrive()
+	userProfile := getUserProfilePath()
+	usersRoot := systemDrive + "\\users"
+	if normPath == usersRoot || normPath == userProfile {
+		return "protected", nil
+	}
+
+	// Tolak folder/file sistem, game, pribadi, dan proyek pada DRIVE MANA PUN (bukan hanya C:).
+	driveRoot := normPath[:2]
+	if isProtectedDriveEntry(normPath, driveRoot) {
+		// Izinkan pengecualian eksplisit (mis. <drive>\Windows\Temp\)
+		if !isAllowedUnderProtected(normPath, g.protectedList) {
+			return "protected", nil
+		}
+	}
+
 	// Periksa daftar terlindungi - check longer prefixes first
 	bestMatch := ""
 	bestAllowDel := false
 
 	for _, pp := range g.protectedList {
-		// Gunakan pathMatchesPrefix untuk check yang aman
-		if pathMatchesPrefix(normPath, pp.Prefix) {
+		// Khusus pola OneDrive bisnis ("OneDrive - <Nama>"), prefix diakhiri spasi-dash-spasi
+		// sehingga tidak boleh ditambahkan trailing backslash sebelum dicocokkan.
+		matched := false
+		if strings.HasSuffix(pp.Prefix, " - ") {
+			matched = strings.HasPrefix(strings.ReplaceAll(normPath, "/", "\\"), strings.ReplaceAll(strings.ToLower(pp.Prefix), "/", "\\"))
+		} else {
+			matched = pathMatchesPrefix(normPath, pp.Prefix)
+		}
+		if matched {
 			// Keep track of longest matching prefix
 			if len(pp.Prefix) > len(bestMatch) {
 				bestMatch = pp.Prefix
@@ -70,12 +95,50 @@ func (g *Guard) Status(path string) (status string, err error) {
 
 	if bestMatch != "" {
 		if bestAllowDel {
-			return "safe", nil // Isi boleh dihapus
+			return "safe", nil // Isi boleh dihapus (cleaner kind=contents)
 		}
 		return "protected", nil
 	}
 
 	return "safe", nil
+}
+
+// isProtectedDriveEntry melindungi folder & file penting di akar drive mana pun (C:, D:, E:, ...).
+func isProtectedDriveEntry(normPath, driveRoot string) bool {
+	dirs := []string{
+		"windows", "program files", "program files (x86)", "programdata",
+		"$recycle.bin", "system volume information", "recovery",
+		"$windows.~bt", "$windows.~ws", "windowsapps", "boot", "efi",
+		"games", "steam", "steamlibrary", "xboxgames",
+		"epic games", "riot games", "gog games", "battle.net",
+		"documents", "desktop", "pictures", "videos", "music", "downloads",
+		"saved games", "contacts", "source", "src", "studioprojects", "onedrive",
+	}
+	for _, d := range dirs {
+		if pathMatchesPrefix(normPath, driveRoot+"\\"+d+"\\") {
+			return true
+		}
+	}
+	files := []string{
+		"pagefile.sys", "hiberfil.sys", "swapfile.sys",
+		"dumpstack.log.tmp", "bootmgr", "bootnxt",
+	}
+	for _, f := range files {
+		if normPath == driveRoot+"\\"+f {
+			return true
+		}
+	}
+	return false
+}
+
+// isAllowedUnderProtected mengecek pengecualian eksplisit yang isinya boleh dibersihkan.
+func isAllowedUnderProtected(normPath string, list []ProtectedPath) bool {
+	for _, pp := range list {
+		if pp.AllowDel && pathMatchesPrefix(normPath, pp.Prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // Check melakukan pengecekan lengkap: normalisasi, test-root, daftar terlindungi
@@ -128,6 +191,8 @@ func buildProtectedList() []ProtectedPath {
 		{Prefix: userProfile + "\\videos\\", Reason: "Videos folder"},
 		{Prefix: userProfile + "\\music\\", Reason: "Music folder"},
 		{Prefix: userProfile + "\\downloads\\", Reason: "Downloads folder"},
+		{Prefix: userProfile + "\\saved games\\", Reason: "Saved Games folder"},
+		{Prefix: userProfile + "\\contacts\\", Reason: "Contacts folder"},
 
 		// === OneDrive (berbagai varian path) ===
 		{Prefix: userProfile + "\\onedrive\\", Reason: "OneDrive folder"},
@@ -139,9 +204,12 @@ func buildProtectedList() []ProtectedPath {
 		{Prefix: systemDrive + "\\recovery\\", Reason: "Recovery partition"},
 		{Prefix: systemDrive + "\\$windows.~bt\\", Reason: "Windows boot files"},
 		{Prefix: systemDrive + "\\$windows.~ws\\", Reason: "Windows working set"},
+		{Prefix: systemDrive + "\\windowsapps\\", Reason: "Microsoft Store apps"},
+		{Prefix: systemDrive + "\\program files\\windowsapps\\", Reason: "Microsoft Store apps"},
 		{Prefix: systemDrive + "\\pagefile.sys", Reason: "Virtual memory file"},
 		{Prefix: systemDrive + "\\hiberfil.sys", Reason: "Hibernation file"},
 		{Prefix: systemDrive + "\\swapfile.sys", Reason: "Swap file"},
+		{Prefix: systemDrive + "\\dumpstack.log.tmp", Reason: "Windows crash stack dump"},
 
 		// === Game & launcher (absolute paths di Program Files / user) ===
 		{Prefix: systemDrive + "\\games\\", Reason: "Games folder"},
@@ -149,22 +217,31 @@ func buildProtectedList() []ProtectedPath {
 		{Prefix: systemDrive + "\\program files (x86)\\steam\\", Reason: "Steam folder (x86)"},
 		{Prefix: systemDrive + "\\program files\\epic games\\", Reason: "Epic Games folder"},
 		{Prefix: systemDrive + "\\program files (x86)\\epic games\\", Reason: "Epic Games folder (x86)"},
+		{Prefix: systemDrive + "\\program files\\battle.net\\", Reason: "Battle.net folder"},
+		{Prefix: systemDrive + "\\program files (x86)\\battle.net\\", Reason: "Battle.net folder (x86)"},
+		{Prefix: systemDrive + "\\riot games\\", Reason: "Riot Games folder"},
+		{Prefix: systemDrive + "\\program files\\riot games\\", Reason: "Riot Games folder"},
+		{Prefix: systemDrive + "\\program files (x86)\\gog galaxy\\", Reason: "GOG Galaxy folder"},
+		{Prefix: systemDrive + "\\gog games\\", Reason: "GOG Games folder"},
 		{Prefix: userProfile + "\\appdata\\roaming\\steam\\", Reason: "Steam user folder"},
 		{Prefix: userProfile + "\\appdata\\roaming\\epicgames\\", Reason: "Epic Games user folder"},
-		{Prefix: "battlenet", Reason: "Battle.net folder"},
-		{Prefix: "riotgames", Reason: "Riot Games folder"},
-		{Prefix: "goggames", Reason: "GOG Games folder"},
+		{Prefix: userProfile + "\\appdata\\roaming\\battle.net\\", Reason: "Battle.net user folder"},
 
 		// === Proyek dev (absolute paths) ===
 		{Prefix: userProfile + "\\source\\", Reason: "Source folder (dev project)"},
 		{Prefix: userProfile + "\\src\\", Reason: "Src folder (dev project)"},
+		{Prefix: userProfile + "\\studioprojects\\", Reason: "Studio Projects"},
 		{Prefix: userProfile + "\\documents\\studioprojects\\", Reason: "Studio Projects"},
 
-		// === Developer config (absolute paths) ===
+		// === Developer config & credentials (absolute paths) ===
 		{Prefix: userProfile + "\\.ssh\\", Reason: ".ssh folder (SSH keys)"},
+		{Prefix: userProfile + "\\.gnupg\\", Reason: ".gnupg folder (GPG keys)"},
+		{Prefix: userProfile + "\\.aws\\", Reason: ".aws credentials"},
+		{Prefix: userProfile + "\\.kube\\", Reason: ".kube config"},
 		{Prefix: userProfile + "\\.vscode\\extensions\\", Reason: "VS Code extensions"},
 		{Prefix: userProfile + "\\appdata\\roaming\\code\\user\\", Reason: "VS Code user settings"},
-		{Prefix: userProfile + "\\appdata\\roaming\\code\\globalStorage\\", Reason: "VS Code global storage"},
+		{Prefix: userProfile + "\\appdata\\roaming\\code\\globalstorage\\", Reason: "VS Code global storage"},
+		{Prefix: userProfile + "\\appdata\\roaming\\.minecraft\\", Reason: "Minecraft saves"},
 
 		// === Browser data penting (absolute paths) ===
 		{Prefix: userProfile + "\\appdata\\local\\google\\chrome\\user data\\", Reason: "Chrome user data"},
@@ -174,6 +251,12 @@ func buildProtectedList() []ProtectedPath {
 		// === Allowed del (isi boleh dihapus) - HARUS SETELAH protected check ===
 		{Prefix: systemDrive + "\\windows\\temp\\", Reason: "Windows Temp", AllowDel: true},
 		{Prefix: systemDrive + "\\programdata\\microsoft\\windows\\wer\\", Reason: "Windows Error Reporting", AllowDel: true},
+		{Prefix: userProfile + "\\appdata\\local\\google\\chrome\\user data\\default\\cache\\", Reason: "Chrome Cache", AllowDel: true},
+		{Prefix: userProfile + "\\appdata\\local\\google\\chrome\\user data\\default\\code cache\\", Reason: "Chrome Code Cache", AllowDel: true},
+		{Prefix: userProfile + "\\appdata\\local\\google\\chrome\\user data\\default\\gpucache\\", Reason: "Chrome GPU Cache", AllowDel: true},
+		{Prefix: userProfile + "\\appdata\\local\\microsoft\\edge\\user data\\default\\cache\\", Reason: "Edge Cache", AllowDel: true},
+		{Prefix: userProfile + "\\appdata\\local\\microsoft\\edge\\user data\\default\\code cache\\", Reason: "Edge Code Cache", AllowDel: true},
+		{Prefix: userProfile + "\\appdata\\local\\microsoft\\edge\\user data\\default\\gpucache\\", Reason: "Edge GPU Cache", AllowDel: true},
 	}
 }
 

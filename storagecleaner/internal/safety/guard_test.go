@@ -65,6 +65,7 @@ func TestGuardProtectedPaths(t *testing.T) {
 
 		// === OneDrive ===
 		{name: "onedrive basic", path: userProfile + "\\OneDrive\\file.txt", wantStatus: "protected", wantErr: false},
+		{name: "onedrive business", path: userProfile + "\\OneDrive - Company\\file.txt", wantStatus: "protected", wantErr: false},
 
 		// === Safe targets (allowed del) ===
 		{name: "windows temp contents", path: systemDrive + "\\Windows\\Temp\\file.txt", wantStatus: "safe", wantErr: false},
@@ -83,6 +84,9 @@ func TestGuardProtectedPaths(t *testing.T) {
 		// === Game folders (protected) ===
 		{name: "steam program files", path: systemDrive + "\\Program Files\\Steam\\steamapps\\file.txt", wantStatus: "protected", wantErr: false},
 		{name: "epic games", path: systemDrive + "\\Program Files\\Epic Games\\Fortnite\\file.txt", wantStatus: "protected", wantErr: false},
+		{name: "battle.net x86", path: systemDrive + "\\Program Files (x86)\\Battle.net\\Battle.net.exe", wantStatus: "protected", wantErr: false},
+		{name: "riot games", path: systemDrive + "\\Riot Games\\VALORANT\\live.exe", wantStatus: "protected", wantErr: false},
+		{name: "gog games", path: systemDrive + "\\GOG Games\\Game\\game.exe", wantStatus: "protected", wantErr: false},
 
 		// === Dev folders (protected) ===
 		{name: "source folder", path: userProfile + "\\source\\project\\file.txt", wantStatus: "protected", wantErr: false},
@@ -92,14 +96,49 @@ func TestGuardProtectedPaths(t *testing.T) {
 		{name: "vscode extensions", path: userProfile + "\\.vscode\\extensions\\plugin\\file.txt", wantStatus: "protected", wantErr: false},
 		{name: "vscode user settings", path: userProfile + "\\AppData\\Roaming\\Code\\User\\settings.json", wantStatus: "protected", wantErr: false},
 
-		// === Browser data (protected) ===
-		{name: "chrome user data", path: userProfile + "\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\file.txt", wantStatus: "protected", wantErr: false},
-		{name: "edge user data", path: userProfile + "\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\file.txt", wantStatus: "protected", wantErr: false},
+		// === Browser data (protected) vs cache (safe) ===
+		{name: "chrome user data", path: userProfile + "\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Login Data", wantStatus: "protected", wantErr: false},
+		{name: "chrome bookmarks", path: userProfile + "\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Bookmarks", wantStatus: "protected", wantErr: false},
+		{name: "chrome cache allowed", path: userProfile + "\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cache\\data_0", wantStatus: "safe", wantErr: false},
+		{name: "chrome code cache allowed", path: userProfile + "\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Code Cache\\js\\a", wantStatus: "safe", wantErr: false},
+		{name: "chrome gpu cache allowed", path: userProfile + "\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\GPUCache\\data_1", wantStatus: "safe", wantErr: false},
+		{name: "edge user data", path: userProfile + "\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Login Data", wantStatus: "protected", wantErr: false},
+		{name: "edge cache allowed", path: userProfile + "\\AppData\\Local\\Microsoft\\Edge\\User Data\\Default\\Cache\\data_0", wantStatus: "safe", wantErr: false},
 		{name: "firefox profile", path: userProfile + "\\AppData\\Roaming\\Mozilla\\Firefox\\Profiles\\file.txt", wantStatus: "protected", wantErr: false},
+
+		// === Akar profil & Users (exact match) ===
+		{name: "users root exact", path: systemDrive + "\\Users", wantStatus: "protected", wantErr: false},
+		{name: "user profile root exact", path: userProfile, wantStatus: "protected", wantErr: false},
+		{name: "saved games", path: userProfile + "\\Saved Games\\save.dat", wantStatus: "protected", wantErr: false},
+		{name: "contacts", path: userProfile + "\\Contacts\\a.contact", wantStatus: "protected", wantErr: false},
+		{name: "windowsapps", path: systemDrive + "\\Program Files\\WindowsApps\\pkg\\app.exe", wantStatus: "protected", wantErr: false},
+		{name: "dumpstack sys file", path: systemDrive + "\\DumpStack.log.tmp", wantStatus: "protected", wantErr: false},
+		{name: "pagefile sys", path: systemDrive + "\\pagefile.sys", wantStatus: "protected", wantErr: false},
+		{name: "hiberfil sys", path: systemDrive + "\\hiberfil.sys", wantStatus: "protected", wantErr: false},
+		{name: "swapfile sys", path: systemDrive + "\\swapfile.sys", wantStatus: "protected", wantErr: false},
+		{name: "ssh keys", path: userProfile + "\\.ssh\\id_ed25519", wantStatus: "protected", wantErr: false},
+		{name: "gnupg keys", path: userProfile + "\\.gnupg\\secring.gpg", wantStatus: "protected", wantErr: false},
+		{name: "aws credentials", path: userProfile + "\\.aws\\credentials", wantStatus: "protected", wantErr: false},
+		{name: "kube config", path: userProfile + "\\.kube\\config", wantStatus: "protected", wantErr: false},
+		{name: "minecraft saves", path: userProfile + "\\AppData\\Roaming\\.minecraft\\saves\\world", wantStatus: "protected", wantErr: false},
+
+		// === Traversal escape out of allowed folder ===
+		{name: "temp dotdot to system32", path: systemDrive + "\\Windows\\Temp\\..\\System32\\cmd.exe", wantStatus: "protected", wantErr: false},
+		{name: "chrome cache dotdot to login data", path: userProfile + "\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cache\\..\\Login Data", wantStatus: "protected", wantErr: false},
+
+		// === Non-system drive protection (D:, E:) ===
+		{name: "d drive windows", path: "D:\\Windows\\System32\\a.dll", wantStatus: "protected", wantErr: false},
+		{name: "d drive games", path: "D:\\Games\\MyGame\\game.exe", wantStatus: "protected", wantErr: false},
+		{name: "d drive steamlibrary", path: "D:\\SteamLibrary\\steamapps\\app.acf", wantStatus: "protected", wantErr: false},
+		{name: "d drive xboxgames", path: "D:\\XboxGames\\Game\\a.exe", wantStatus: "protected", wantErr: false},
+		{name: "d drive documents", path: "D:\\Documents\\skripsi.docx", wantStatus: "protected", wantErr: false},
+		{name: "d drive src", path: "D:\\src\\main.go", wantStatus: "protected", wantErr: false},
+		{name: "d drive pagefile", path: "D:\\pagefile.sys", wantStatus: "protected", wantErr: false},
 
 		// === Edge cases ===
 		{name: "other drive d", path: "D:\\Data\\file.txt", wantStatus: "safe", wantErr: false},
 		{name: "other drive e", path: "E:\\External\\file.txt", wantStatus: "safe", wantErr: false},
+		{name: "unc path rejected", path: "\\\\server\\share\\file.txt", wantStatus: "", wantErr: true},
 	}
 
 	for _, tt := range tests {
@@ -135,6 +174,7 @@ func TestGuardTestRoot(t *testing.T) {
 		{"outside test root sibling", "D:\\testdata_evil\\file.txt", true},
 		{"outside test root partial match", "D:\\testdata2\\file.txt", true},
 		{"outside test root no separator", "D:\\testdatafile.txt", true},
+		{"outside test root dotdot traversal", "D:\\testdata\\..\\secret\\file.txt", true},
 	}
 
 	for _, tt := range tests {
