@@ -13,7 +13,25 @@ let state = {
   selectedItems: new Set(),
   categoryStats: {},
   testMode: false,
+  cleanMode: "recycle",
+  cleanIds: [],
+  cleanRunning: false,
+  cleanSimulate: true,
+  cleanReport: null,
 };
+
+const RISK_LABELS = {
+  safe: "Aman",
+  review: "Periksa dulu",
+  hidden: "Tersembunyi",
+  protected: "Terlindungi",
+};
+
+function riskBadge(item) {
+  const risk = item.Risk || "review";
+  const label = RISK_LABELS[risk] || risk;
+  return `<span class="risk-badge ${escapeHtml(risk)}">${escapeHtml(label)}</span>`;
+}
 
 /**
  * Initialize application
@@ -41,6 +59,8 @@ async function init() {
   on("scan:progress", onScanProgress);
   on("scan:items", onScanItems);
   on("scan:done", onScanDone);
+  on("clean:progress", onCleanProgress);
+  on("clean:done", onCleanDone);
 
   console.log("✅ Application initialized");
 }
@@ -231,10 +251,11 @@ function renderFilesTable() {
   top10.forEach((item) => {
     const row = document.createElement("tr");
     const id = escapeHtml(item.ID);
+    const isProtected = item.Risk === "protected";
     row.innerHTML = `
-      <td><input type="checkbox" class="file-checkbox" data-id="${id}" ${state.selectedItems.has(item.ID) ? "checked" : ""} /></td>
+      <td><input type="checkbox" class="file-checkbox" data-id="${id}" ${state.selectedItems.has(item.ID) ? "checked" : ""} ${isProtected ? "disabled title=\"Item terlindungi tidak dapat dihapus\"" : ""} /></td>
       <td>
-        <div class="file-name">${escapeHtml(item.Name)}</div>
+        <div class="file-name">${escapeHtml(item.Name)}${riskBadge(item)}</div>
         <div class="file-path">${escapeHtml(item.Path)}</div>
       </td>
       <td>${formatDate(item.LastModUnix)}</td>
@@ -395,6 +416,10 @@ function polarToCartesian(cx, cy, radius, angle) {
  */
 function onFileCheckboxChange(event) {
   const id = event.target.dataset.id;
+  if (event.target.disabled) {
+    event.target.checked = false;
+    return;
+  }
   if (event.target.checked) {
     state.selectedItems.add(id);
   } else {
@@ -485,10 +510,11 @@ function renderLargeFilesTable() {
   top20.forEach((item) => {
     const row = document.createElement("tr");
     const id = escapeHtml(item.ID);
+    const isProtected = item.Risk === "protected";
     row.innerHTML = `
-      <td><input type="checkbox" class="file-checkbox-large" data-id="${id}" ${state.selectedItems.has(item.ID) ? "checked" : ""} /></td>
+      <td><input type="checkbox" class="file-checkbox-large" data-id="${id}" ${state.selectedItems.has(item.ID) ? "checked" : ""} ${isProtected ? "disabled title=\"Item terlindungi tidak dapat dihapus\"" : ""} /></td>
       <td>
-        <div class="file-name">${escapeHtml(item.Name)}</div>
+        <div class="file-name">${escapeHtml(item.Name)}${riskBadge(item)}</div>
         <div class="file-path">${escapeHtml(item.Path)}</div>
       </td>
       <td>${formatDate(item.LastModUnix)}</td>
@@ -534,6 +560,7 @@ function setupEventListeners() {
   if (selectAll) {
     selectAll.addEventListener("change", (e) => {
       document.querySelectorAll(".file-checkbox").forEach((cb) => {
+        if (cb.disabled) return;
         cb.checked = e.target.checked;
         cb.dispatchEvent(new Event("change"));
       });
@@ -544,11 +571,225 @@ function setupEventListeners() {
   if (selectAllLarge) {
     selectAllLarge.addEventListener("change", (e) => {
       document.querySelectorAll(".file-checkbox-large").forEach((cb) => {
+        if (cb.disabled) return;
         cb.checked = e.target.checked;
         cb.dispatchEvent(new Event("change"));
       });
     });
   }
+
+  document.getElementById("review-btn").addEventListener("click", () => openReview("recycle"));
+  document.getElementById("recycle-btn").addEventListener("click", () => openReview("recycle"));
+  document.getElementById("permanent-btn").addEventListener("click", () => openReview("permanent"));
+  document.getElementById("review-cancel-btn").addEventListener("click", closeCleanModal);
+  document.getElementById("review-confirm-btn").addEventListener("click", confirmClean);
+  document.getElementById("clean-close-btn").addEventListener("click", closeCleanModal);
+  document.getElementById("simulate-checkbox").addEventListener("change", (e) => {
+    state.cleanSimulate = e.target.checked;
+    updateConfirmButton();
+  });
+  document.getElementById("permanent-confirm-checkbox").addEventListener("change", updateConfirmButton);
+}
+
+/**
+ * Buka layar Tinjau untuk item terpilih.
+ * UI hanya mengirim ID item; path tidak pernah dikirim ke backend.
+ */
+async function openReview(mode) {
+  if (state.selectedItems.size === 0 || state.cleanRunning) return;
+
+  state.cleanMode = mode;
+  state.cleanIds = [...state.selectedItems];
+  // Simulasi selalu aktif secara default saat layar Tinjau dibuka.
+  document.getElementById("simulate-checkbox").checked = true;
+  state.cleanSimulate = true;
+  state.cleanReport = null;
+
+  const permanent = mode === "permanent";
+  document.getElementById("permanent-confirm-wrap").style.display = permanent ? "block" : "none";
+  document.getElementById("permanent-confirm-checkbox").checked = false;
+
+  document.getElementById("review-mode-info").textContent = permanent
+    ? "Mode: Hapus permanen. File tidak masuk Recycle Bin dan tidak bisa dipulihkan."
+    : "Mode: Pindah ke Recycle Bin (default). File masih bisa dipulihkan dari Recycle Bin.";
+
+  // Tampilkan daftar item terpilih dari hasil scan.
+  const listEl = document.getElementById("review-list");
+  listEl.innerHTML = "";
+  let totalSize = 0;
+  state.cleanIds.forEach((id) => {
+    const item = state.scanResults.find((i) => i.ID === id);
+    if (!item) return;
+    totalSize += item.SizeBytes || 0;
+    const row = document.createElement("div");
+    row.className = "review-row";
+    row.innerHTML = `
+      <div>
+        <div class="file-name">${escapeHtml(item.Name)}${riskBadge(item)}</div>
+        <div class="file-path">${escapeHtml(item.Path)}</div>
+      </div>
+      <div class="file-size">${formatSize(item.SizeBytes)}</div>
+    `;
+    listEl.appendChild(row);
+  });
+  document.getElementById("review-summary").textContent =
+    `${state.cleanIds.length} item dipilih (${formatSize(totalSize)})`;
+
+  // Minta pratinjau dari core (tanpa mengubah apa pun).
+  try {
+    const preview = await call("PreviewClean", state.cleanIds, mode);
+    state.previewReport = preview;
+    const info = document.getElementById("review-mode-info");
+    info.textContent +=
+      ` Perkiraan: ${preview.Deleted ?? 0} akan diproses, ${preview.Skipped ?? 0} dilewati, ` +
+      `${preview.Failed ?? 0} gagal, ${formatSize(preview.FreedBytes || 0)}.`;
+  } catch (err) {
+    console.error("PreviewClean failed:", err);
+  }
+
+  updateConfirmButton();
+  document.getElementById("review-panel").style.display = "block";
+  document.getElementById("clean-progress-panel").style.display = "none";
+  document.getElementById("clean-summary-panel").style.display = "none";
+  document.getElementById("clean-modal").style.display = "flex";
+}
+
+function updateConfirmButton() {
+  const btn = document.getElementById("review-confirm-btn");
+  const permanent = state.cleanMode === "permanent";
+  const confirmCb = document.getElementById("permanent-confirm-checkbox");
+  btn.disabled = permanent && !confirmCb.checked;
+
+  const simulate = document.getElementById("simulate-checkbox").checked;
+  if (simulate) {
+    btn.textContent = "Mulai Simulasi";
+    btn.className = "btn btn-primary";
+  } else if (permanent) {
+    btn.textContent = "Hapus Permanen";
+    btn.className = "btn btn-danger";
+  } else {
+    btn.textContent = "Pindahkan ke Recycle Bin";
+    btn.className = "btn btn-secondary";
+  }
+}
+
+async function confirmClean() {
+  if (state.cleanRunning) return;
+  const simulate = document.getElementById("simulate-checkbox").checked;
+  const mode = state.cleanMode;
+  if (mode === "permanent" && !document.getElementById("permanent-confirm-checkbox").checked) {
+    return;
+  }
+
+  state.cleanRunning = true;
+  state.cleanSimulate = simulate;
+  state.cleanReport = null;
+
+  document.getElementById("review-panel").style.display = "none";
+  document.getElementById("clean-summary-panel").style.display = "none";
+  document.getElementById("clean-progress-panel").style.display = "block";
+  document.getElementById("clean-progress-text").textContent = simulate
+    ? "Mensimulasikan..."
+    : "Membersihkan...";
+  document.getElementById("clean-progress-percent").textContent = "0%";
+  document.getElementById("clean-progress-bar").style.width = "0%";
+
+  try {
+    // UI hanya mengirim ID item ke core.
+    const report = await call("RunClean", state.cleanIds, mode, simulate);
+    showCleanSummary(report);
+  } catch (err) {
+    console.error("RunClean failed:", err);
+    state.cleanRunning = false;
+    alert("Gagal membersihkan: " + err);
+    closeCleanModal();
+  } finally {
+    state.cleanRunning = false;
+  }
+}
+
+function onCleanProgress(event) {
+  if (!state.cleanRunning) return;
+  const total = event.Total || state.cleanIds.length || 1;
+  const index = event.Index || 0;
+  const percent = Math.min(100, Math.round((index / total) * 100));
+  document.getElementById("clean-progress-bar").style.width = percent + "%";
+  document.getElementById("clean-progress-percent").textContent = percent + "%";
+  const statusText =
+    event.Status === "success"
+      ? "dihapus"
+      : event.Status === "simulated"
+        ? "disimulasikan"
+        : event.Status === "skipped"
+          ? "dilewati"
+          : "gagal";
+  document.getElementById("clean-progress-text").textContent =
+    `${index}/${total} • ${event.Status ? statusText : "memproses"}`;
+}
+
+function onCleanDone(event) {
+  if (!event || !event.Report) return;
+  state.cleanReport = event.Report;
+  if (state.cleanRunning) {
+    showCleanSummary(event.Report);
+  }
+}
+
+function showCleanSummary(report) {
+  state.cleanRunning = false;
+  document.getElementById("review-panel").style.display = "none";
+  document.getElementById("clean-progress-panel").style.display = "none";
+  document.getElementById("clean-summary-panel").style.display = "block";
+
+  const simulated = !!report.Simulated;
+  document.getElementById("clean-summary-title").textContent = simulated
+    ? "Hasil Simulasi"
+    : "Pembersihan Selesai";
+  document.getElementById("clean-summary-note").textContent = simulated
+    ? "Simulasi selesai. Tidak ada file yang diubah atau dihapus."
+    : "File yang diproses sudah dipindahkan atau dihapus sesuai mode.";
+
+  const stats = [
+    { value: formatSize(report.FreedBytes || 0), label: simulated ? "Ruang yang bisa kembali" : "Ruang kembali" },
+    { value: report.Deleted ?? 0, label: simulated ? "Akan diproses" : "Berhasil" },
+    { value: report.Skipped ?? 0, label: "Dilewati" },
+    { value: report.Failed ?? 0, label: "Gagal" },
+  ];
+  document.getElementById("clean-summary-stats").innerHTML = stats
+    .map(
+      (s) =>
+        `<div class="clean-stat"><span class="stat-value">${escapeHtml(s.value)}</span><span class="stat-label">${escapeHtml(s.label)}</span></div>`
+    )
+    .join("");
+
+  const detailsEl = document.getElementById("clean-details-list");
+  detailsEl.innerHTML = "";
+  const statusLabels = {
+    success: "Berhasil",
+    simulated: "Simulasi",
+    skipped: "Dilewati",
+    failed: "Gagal",
+  };
+  (report.Details || []).forEach((d) => {
+    const row = document.createElement("div");
+    row.className = "review-row";
+    row.innerHTML = `
+      <div>
+        <div class="file-path">${escapeHtml(d.Path || d.ItemID || "")}</div>
+        ${d.Reason ? `<span class="review-reason">${escapeHtml(d.Reason)}</span>` : ""}
+      </div>
+      <div>${escapeHtml(statusLabels[d.Status] || d.Status || "")}</div>
+    `;
+    detailsEl.appendChild(row);
+  });
+}
+
+function closeCleanModal() {
+  if (state.cleanRunning) return;
+  document.getElementById("clean-modal").style.display = "none";
+  document.getElementById("review-panel").style.display = "block";
+  document.getElementById("clean-progress-panel").style.display = "none";
+  document.getElementById("clean-summary-panel").style.display = "none";
 }
 
 /**

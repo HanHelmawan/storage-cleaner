@@ -6,6 +6,8 @@ export {
 } from "./models.js";
 
 export type {
+    CleanDetail,
+    CleanReport,
     DriveInfo,
     Item
 } from "./models.js";

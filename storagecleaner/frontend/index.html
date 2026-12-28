@@ -141,12 +141,64 @@
       <div id="action-bar" class="action-bar" style="display: none;">
         <span id="selection-info"></span>
         <div class="action-buttons">
-          <button class="btn btn-secondary" disabled>Tinjau</button>
-          <button class="btn btn-secondary" disabled>Pindah ke Recycle Bin</button>
-          <button class="btn btn-danger" disabled>Hapus Permanen</button>
+          <button id="review-btn" class="btn btn-secondary">Tinjau</button>
+          <button id="recycle-btn" class="btn btn-secondary">Pindah ke Recycle Bin</button>
+          <button id="permanent-btn" class="btn btn-danger">Hapus Permanen</button>
         </div>
       </div>
     </main>
+  </div>
+
+  <!-- Modal Tinjau / Progres / Ringkasan pembersihan -->
+  <div id="clean-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="review-title">
+      <!-- Panel Tinjau -->
+      <div id="review-panel">
+        <h2 id="review-title">Tinjau Sebelum Membersihkan</h2>
+        <p id="review-summary" class="text-muted"></p>
+        <div class="review-mode-box">
+          <label class="review-option">
+            <input type="checkbox" id="simulate-checkbox" checked />
+            <span>Simulasi saja (tidak menghapus file apa pun)</span>
+          </label>
+          <div id="review-mode-info" class="text-muted"></div>
+        </div>
+        <div id="review-list" class="review-list"></div>
+        <div id="permanent-confirm-wrap" class="permanent-confirm" style="display: none;">
+          <label class="review-option">
+            <input type="checkbox" id="permanent-confirm-checkbox" />
+            <span>Saya paham file yang dipilih akan dihapus permanen dan tidak bisa dipulihkan.</span>
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button id="review-cancel-btn" class="btn btn-secondary">Batal</button>
+          <button id="review-confirm-btn" class="btn btn-primary">Mulai Simulasi</button>
+        </div>
+      </div>
+
+      <!-- Panel Progres -->
+      <div id="clean-progress-panel" style="display: none;">
+        <h2>Membersihkan...</h2>
+        <div class="progress-info">
+          <span id="clean-progress-text">Memulai...</span>
+          <span id="clean-progress-percent">0%</span>
+        </div>
+        <div class="progress-bar-wrapper">
+          <div id="clean-progress-bar" class="progress-bar" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Panel Ringkasan -->
+      <div id="clean-summary-panel" style="display: none;">
+        <h2 id="clean-summary-title">Selesai</h2>
+        <p id="clean-summary-note" class="text-muted"></p>
+        <div id="clean-summary-stats" class="clean-summary-stats"></div>
+        <div id="clean-details-list" class="review-list"></div>
+        <div class="modal-actions">
+          <button id="clean-close-btn" class="btn btn-primary">Tutup</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="/src/main.js"></script>

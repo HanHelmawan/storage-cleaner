@@ -12,6 +12,8 @@ import type * as main$0 from "../../../../../storagecleaner/models.js";
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "clean:done": main$0.CleanDoneEvent;
+            "clean:progress": main$0.CleanProgressEvent;
             "scan:done": main$0.ScanDoneEvent;
             "scan:items": main$0.ScanItemsEvent;
             "scan:progress": main$0.ScanProgressEvent;

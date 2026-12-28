@@ -47,10 +47,25 @@ export function ListDrives(): $CancellablePromise<model$0.DriveInfo[] | null> {
 }
 
 /**
- * OpenInExplorer membuka file di Explorer (stub untuk sekarang)
+ * OpenInExplorer membuka file di Explorer. UI hanya mengirim ID, bukan path.
  */
 export function OpenInExplorer(itemID: string): $CancellablePromise<void> {
     return $Call.ByID(265471154, itemID);
+}
+
+/**
+ * PreviewClean memvalidasi apa yang akan dihapus berdasarkan ID tanpa mengubah apa pun.
+ */
+export function PreviewClean(ids: string[] | null, mode: string): $CancellablePromise<model$0.CleanReport> {
+    return $Call.ByID(3323880227, ids, mode);
+}
+
+/**
+ * RunClean menjalankan pembersihan berdasarkan ID item.
+ * mode: "recycle" (default) atau "permanent"; simulate=true tidak mengubah file.
+ */
+export function RunClean(ids: string[] | null, mode: string, simulate: boolean): $CancellablePromise<model$0.CleanReport> {
+    return $Call.ByID(429321568, ids, mode, simulate);
 }
 
 /**
