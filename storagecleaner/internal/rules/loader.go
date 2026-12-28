@@ -24,6 +24,8 @@ type TargetRule struct {
 	Kind       string   `json:"kind"`
 	Risk       string   `json:"risk"`
 	Note       string   `json:"note"`
+	What       string   `json:"what"`
+	Safe       string   `json:"safe"`
 	Processes  []string `json:"processes"`
 	NeedsAdmin bool     `json:"needsAdmin"`
 }
@@ -104,6 +106,8 @@ func (l *Loader) Load() ([]model.Item, error) {
 			Kind:       target.Kind,
 			Risk:       model.Risk(target.Risk),
 			Note:       target.Note,
+			What:       target.What,
+			Safe:       target.Safe,
 			Processes:  target.Processes,
 			NeedsAdmin: target.NeedsAdmin,
 		}

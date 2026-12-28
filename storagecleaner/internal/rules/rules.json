@@ -8,6 +8,8 @@
       "kind": "contents",
       "risk": "safe",
       "note": "File sementara. File yang sedang dipakai dilewati otomatis (normal).",
+      "what": "File sementara yang dibuat aplikasi saat sedang berjalan.",
+      "safe": "Ya. File sementara aman dihapus. File yang sedang dipakai akan dilewati otomatis.",
       "processes": []
     },
     {
@@ -17,7 +19,9 @@
       "kind": "contents",
       "risk": "safe",
       "needsAdmin": true,
-      "note": "Folder Temp milik Windows."
+      "note": "Folder Temp milik Windows.",
+      "what": "Folder sementara milik Windows.",
+      "safe": "Umumnya aman. Sebagian file mungkin sedang dipakai sistem dan akan dilewati."
     },
     {
       "id": "windows-wer",
@@ -26,7 +30,9 @@
       "kind": "contents",
       "risk": "safe",
       "needsAdmin": true,
-      "note": "Laporan crash lama. Dapat diisi ulang oleh sistem."
+      "note": "Laporan crash lama. Dapat diisi ulang oleh sistem.",
+      "what": "Laporan error Windows yang tersimpan otomatis.",
+      "safe": "Ya. Laporan lama aman dihapus dan akan dibuat lagi bila dibutuhkan."
     },
     {
       "id": "crash-dump",
@@ -34,7 +40,9 @@
       "paths": ["%LOCALAPPDATA%\\CrashDumps"],
       "kind": "contents",
       "risk": "safe",
-      "note": "Berkas crash lama dari aplikasi."
+      "note": "Berkas crash lama dari aplikasi.",
+      "what": "Berkas rekaman saat aplikasi berhenti mendadak.",
+      "safe": "Ya. Berkas ini hanya untuk diagnosis dan aman dihapus."
     },
     {
       "id": "npm-cache",
@@ -43,6 +51,8 @@
       "kind": "contents",
       "risk": "safe",
       "note": "Terisi lagi otomatis saat npm install.",
+      "what": "Simpanan sementara paket JavaScript dari npm.",
+      "safe": "Ya. Akan terisi lagi otomatis saat kamu menjalankan npm install.",
       "processes": ["node", "npm"]
     },
     {
@@ -52,6 +62,8 @@
       "kind": "contents",
       "risk": "safe",
       "note": "Terisi lagi otomatis saat pip install.",
+      "what": "Simpanan sementara paket Python dari pip.",
+      "safe": "Ya. Akan terisi lagi otomatis saat kamu menjalankan pip install.",
       "processes": ["python", "pip"]
     },
     {
@@ -61,6 +73,8 @@
       "kind": "contents",
       "risk": "safe",
       "note": "Terisi lagi otomatis saat composer install.",
+      "what": "Simpanan sementara paket PHP dari Composer.",
+      "safe": "Ya. Akan terisi lagi otomatis saat kamu menjalankan composer install.",
       "processes": ["php", "composer"]
     },
     {
@@ -69,7 +83,9 @@
       "paths": ["%LOCALAPPDATA%\\NuGet\\v3-cache"],
       "kind": "contents",
       "risk": "safe",
-      "note": "Terisi lagi otomatis saat restore paket."
+      "note": "Terisi lagi otomatis saat restore paket.",
+      "what": "Simpanan sementara paket .NET dari NuGet.",
+      "safe": "Ya. Akan terisi lagi otomatis saat proyek memulihkan paket."
     },
     {
       "id": "directx-cache",
@@ -77,7 +93,9 @@
       "paths": ["%LOCALAPPDATA%\\D3DSCache"],
       "kind": "contents",
       "risk": "safe",
-      "note": "Dibuat ulang otomatis oleh Windows/game saat dijalankan."
+      "note": "Dibuat ulang otomatis oleh Windows/game saat dijalankan.",
+      "what": "Simpanan sementara grafis DirectX untuk game dan aplikasi.",
+      "safe": "Ya. Dibuat ulang otomatis saat game atau aplikasi dijalankan."
     },
     {
       "id": "amd-cache",
@@ -85,7 +103,9 @@
       "paths": ["%LOCALAPPDATA%\\AMD\\DxCache"],
       "kind": "contents",
       "risk": "safe",
-      "note": "Dibuat ulang otomatis oleh driver AMD."
+      "note": "Dibuat ulang otomatis oleh driver AMD.",
+      "what": "Simpanan sementara grafis dari driver AMD.",
+      "safe": "Ya. Dibuat ulang otomatis oleh driver grafis."
     },
     {
       "id": "arduino-staging",
@@ -94,6 +114,8 @@
       "kind": "contents",
       "risk": "safe",
       "note": "File zip sisa unduhan board. Diunduh ulang jika perlu.",
+      "what": "Sisa file unduhan board Arduino IDE.",
+      "safe": "Ya. Akan diunduh ulang jika kamu membutuhkannya lagi.",
       "processes": ["Arduino IDE", "arduino"]
     },
     {
@@ -103,6 +125,8 @@
       "kind": "contents",
       "risk": "safe",
       "note": "Cache tampilan toko Steam.",
+      "what": "Simpanan tampilan toko Steam.",
+      "safe": "Ya. Halaman toko Steam akan dimuat ulang saat dibuka.",
       "processes": ["steam", "steamwebhelper"]
     },
     {
@@ -118,6 +142,8 @@
       "kind": "contents",
       "risk": "safe",
       "note": "Pengaturan & ekstensi tidak terhapus.",
+      "what": "Simpanan sementara dan log VS Code.",
+      "safe": "Ya. Pengaturan dan ekstensi VS Code tidak ikut terhapus.",
       "processes": ["Code"]
     },
     {
@@ -131,6 +157,8 @@
       "kind": "contents",
       "risk": "safe",
       "note": "Cache saja; login dan pengaturan tidak terhapus.",
+      "what": "Simpanan sementara tampilan Discord.",
+      "safe": "Ya. Login dan pengaturan Discord tidak ikut terhapus.",
       "processes": ["Discord"]
     },
     {
@@ -144,6 +172,8 @@
       "kind": "contents",
       "risk": "safe",
       "note": "Cache saja; login, bookmark, password TIDAK terhapus.",
+      "what": "Simpanan sementara halaman web di Chrome.",
+      "safe": "Ya, selama Chrome ditutup. Login, bookmark, dan password tidak terhapus.",
       "processes": ["chrome"]
     },
     {
@@ -157,6 +187,8 @@
       "kind": "contents",
       "risk": "safe",
       "note": "Cache saja; login, bookmark, password TIDAK terhapus.",
+      "what": "Simpanan sementara halaman web di Edge.",
+      "safe": "Ya, selama Edge ditutup. Login, bookmark, dan password tidak terhapus.",
       "processes": ["msedge"]
     },
     {
@@ -165,7 +197,9 @@
       "paths": ["C:\\WUDownloadCache"],
       "kind": "contents",
       "risk": "safe",
-      "note": "Cache unduhan update Windows. Dibuat ulang otomatis."
+      "note": "Cache unduhan update Windows. Dibuat ulang otomatis.",
+      "what": "Simpanan file update Windows yang sudah terpasang.",
+      "safe": "Ya. Dibuat ulang otomatis bila Windows membutuhkannya."
     },
     {
       "id": "deliveryoptimization",
@@ -173,7 +207,9 @@
       "paths": ["C:\\DeliveryOptimization"],
       "kind": "contents",
       "risk": "safe",
-      "note": "Cache pengiriman update Windows. Dibuat ulang otomatis."
+      "note": "Cache pengiriman update Windows. Dibuat ulang otomatis.",
+      "what": "Simpanan sementara untuk berbagi file update Windows.",
+      "safe": "Ya. Dibuat ulang otomatis oleh Windows."
     },
     {
       "id": "recyclebin",
@@ -182,6 +218,8 @@
       "kind": "recyclebin",
       "risk": "review",
       "note": "Sampah Recycle Bin. Setelah dikosongkan tidak bisa dikembalikan.",
+      "what": "Tempat sampah Windows berisi file yang pernah kamu hapus.",
+      "safe": "Hati-hati. Setelah dikosongkan, file di Recycle Bin tidak bisa dikembalikan.",
       "processes": []
     }
   ]

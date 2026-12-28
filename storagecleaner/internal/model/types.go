@@ -35,6 +35,8 @@ type Item struct {
 	Hidden      bool   // Atribut Hidden
 	LastModUnix int64  // Unix timestamp terakhir diubah
 	Note        string // Penjelasan awam
+	What        string // "Apa ini?" dalam bahasa awam
+	Safe        string // "Aman dihapus?" dalam bahasa awam
 	Processes   []string // Proses yang harus ditutup untuk pembersihan berhasil
 	NeedsAdmin  bool   // Butuh Administrator
 }
