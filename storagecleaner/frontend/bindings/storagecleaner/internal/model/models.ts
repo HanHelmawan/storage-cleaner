@@ -20,6 +20,11 @@ export interface CleanDetail {
  */
 export interface CleanReport {
     "Simulated": boolean;
+
+    /**
+     * "recycle" atau "permanent"
+     */
+    "Mode": string;
     "FreedBytes": number;
     "Deleted": number;
     "Skipped": number;
@@ -58,6 +63,24 @@ export interface DriveInfo {
      * "ok", "warning", "critical"
      */
     "Status": string;
+}
+
+/**
+ * HistoryEntry adalah ringkasan satu aksi pembersihan untuk riwayat.
+ */
+export interface HistoryEntry {
+    /**
+     * RFC3339
+     */
+    "time": string;
+    "mode": string;
+    "simulated": boolean;
+    "freedBytes": number;
+    "deleted": number;
+    "skipped": number;
+    "failed": number;
+    "itemCount": number;
+    "durationMs": number;
 }
 
 /**
@@ -112,6 +135,16 @@ export interface Item {
     "Note": string;
 
     /**
+     * "Apa ini?" dalam bahasa awam
+     */
+    "What": string;
+
+    /**
+     * "Aman dihapus?" dalam bahasa awam
+     */
+    "Safe": string;
+
+    /**
      * Proses yang harus ditutup untuk pembersihan berhasil
      */
     "Processes": string[] | null;
@@ -120,6 +153,20 @@ export interface Item {
      * Butuh Administrator
      */
     "NeedsAdmin": boolean;
+}
+
+/**
+ * LastScanSummary adalah ringkasan scan terakhir (bukan daftar file).
+ */
+export interface LastScanSummary {
+    /**
+     * RFC3339
+     */
+    "time": string;
+    "drive": string;
+    "itemCount": number;
+    "totalSize": number;
+    "testMode": boolean;
 }
 
 /**
@@ -151,3 +198,14 @@ export enum Risk {
      */
     RiskProtected = "protected",
 };
+
+/**
+ * Settings adalah pengaturan aplikasi yang disimpan di settings.json.
+ */
+export interface Settings {
+    "advancedMode": boolean;
+    "simulateByDefault": boolean;
+    "bigFileThresholdBytes": number;
+    "language": string;
+    "onboardingDone": boolean;
+}

@@ -26,7 +26,20 @@
         <a href="#" class="nav-item" data-page="large" onclick="return false;">
           <span>📈 File Besar</span>
         </a>
+        <a href="#" class="nav-item" data-page="smart" onclick="return false;">
+          <span>✨ Pembersih Cerdas</span>
+        </a>
+        <a href="#" class="nav-item" data-page="history" onclick="return false;">
+          <span>🕘 Riwayat &amp; Sampah</span>
+        </a>
       </nav>
+      <div class="sidebar-settings">
+        <label class="review-option">
+          <input type="checkbox" id="advanced-mode-toggle" />
+          <span>Mode Lanjutan</span>
+        </label>
+        <div class="safe-status">🛡️ Pembersihan Aman Aktif</div>
+      </div>
       <div class="sidebar-footer">
         <div id="test-mode-banner" style="display: none;" class="banner-test">
           🧪 MODE UJI
@@ -43,6 +56,10 @@
           <p id="page-desc" class="text-muted">Lihat penggunaan disk dan hapus file sampah</p>
         </div>
         <div class="header-right">
+          <div class="search-box">
+            <input id="search-input" type="search" placeholder="Cari file... (Ctrl+K)" autocomplete="off" />
+            <div id="search-results" class="search-results" style="display: none;"></div>
+          </div>
           <button id="rescan-btn" class="btn btn-primary">🔄 Pindai Ulang</button>
         </div>
       </header>
@@ -55,6 +72,7 @@
           <div id="drives-container" class="drives-grid">
             <!-- Drive cards populated by JS -->
           </div>
+          <p id="last-scan-info" class="text-muted"></p>
         </section>
 
         <!-- Visualization -->
@@ -137,6 +155,76 @@
         </section>
       </div>
 
+      <!-- Pembersih Cerdas Page -->
+      <div id="page-smart" class="page-content" style="display: none;">
+        <section class="page-section smart-section">
+          <h2>Pembersih Cerdas</h2>
+          <p class="text-muted">
+            Satu tombol untuk memindai file sampah yang aman dihapus. Kamu bisa meninjau
+            sebelum membersihkan, dan simulasi aktif secara default.
+          </p>
+          <div class="smart-steps">
+            <span>1. Pindai</span>
+            <span>2. Tinjau</span>
+            <span>3. Bersihkan</span>
+          </div>
+          <button id="smart-scan-btn" class="btn btn-primary">✨ Pindai &amp; Bersihkan</button>
+
+          <div id="smart-progress-container" class="scan-progress-container" style="display: none;">
+            <div class="progress-info">
+              <span id="smart-progress-text">Memindai...</span>
+              <span id="smart-progress-percent">0%</span>
+            </div>
+            <div class="progress-bar-wrapper">
+              <div id="smart-progress-bar" class="progress-bar" style="width: 0%"></div>
+            </div>
+            <button id="smart-cancel-btn" class="btn btn-secondary">Batalkan</button>
+          </div>
+
+          <div id="advanced-options" class="review-mode-box" style="display: none;">
+            <h3>Mode Lanjutan</h3>
+            <label class="review-option">
+              <input type="checkbox" id="deep-scan-toggle" />
+              <span>Scan mendalam (memeriksa seluruh drive, lebih lama)</span>
+            </label>
+            <label class="review-option">
+              <span>Ambang file besar (MB):</span>
+              <input type="number" id="big-file-threshold-mb" min="1" value="100" class="input-number" />
+            </label>
+            <p class="text-muted">
+              Hapus permanen hanya tersedia di Mode Lanjutan dan selalu meminta konfirmasi.
+            </p>
+          </div>
+        </section>
+      </div>
+
+      <!-- Riwayat & Sampah Page -->
+      <div id="page-history" class="page-content" style="display: none;">
+        <section class="page-section">
+          <h2>Riwayat &amp; Sampah</h2>
+          <p class="text-muted">Catatan pembersihan yang pernah dilakukan (termasuk simulasi).</p>
+          <div class="history-actions">
+            <button id="open-recycle-bin-btn" class="btn btn-secondary">♻️ Buka Recycle Bin</button>
+          </div>
+          <div class="table-wrapper">
+            <table class="files-table">
+              <thead>
+                <tr>
+                  <th>Tanggal</th>
+                  <th>Mode</th>
+                  <th>Ruang</th>
+                  <th>Item</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="history-tbody">
+                <tr><td colspan="5" class="text-muted">Belum ada riwayat pembersihan.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
       <!-- Action bar (bottom) -->
       <div id="action-bar" class="action-bar" style="display: none;">
         <span id="selection-info"></span>
@@ -199,6 +287,36 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- Modal Onboarding -->
+  <div id="onboarding-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+      <h2 id="onboarding-title">Selamat Datang di Storage Cleaner</h2>
+      <div id="onboarding-step-1" class="onboarding-step">
+        <p>Storage Cleaner membantu membersihkan file sampah di komputer dengan aman.</p>
+      </div>
+      <div id="onboarding-step-2" class="onboarding-step" style="display: none;">
+        <p>File dipindahkan ke Recycle Bin dulu, jadi masih bisa dipulihkan. Hapus permanen
+          hanya ada di Mode Lanjutan.</p>
+      </div>
+      <div id="onboarding-step-3" class="onboarding-step" style="display: none;">
+        <p>Mulai dengan Pembersih Cerdas. Kamu bisa membatalkan kapan saja.</p>
+      </div>
+      <div class="modal-actions">
+        <button id="onboarding-skip-btn" class="btn btn-secondary">Lewati</button>
+        <button id="onboarding-next-btn" class="btn btn-primary">Lanjut</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Banner kesalahan ramah pengguna -->
+  <div id="error-banner" class="error-banner" style="display: none;">
+    <div>
+      <strong id="error-title">Terjadi Kendala</strong>
+      <div id="error-text"></div>
+    </div>
+    <button id="error-close-btn" class="btn btn-secondary">Tutup</button>
   </div>
 
   <script type="module" src="/src/main.js"></script>
