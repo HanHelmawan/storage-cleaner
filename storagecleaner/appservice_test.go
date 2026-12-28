@@ -376,6 +376,102 @@ func TestAppServiceHiddenDetection(t *testing.T) {
 	}
 }
 
+func TestAppServicePreviewAndRunCleanTestMode(t *testing.T) {
+	root := makeTestRoot(t, 6)
+	svc := NewAppService(root)
+
+	result := runScanAndWait(t, svc, StartScanOptions{
+		Drive:       "C",
+		PhaseQuick:  false,
+		PhaseDeep:   true,
+		TopNCount:   20,
+		MinFileSize: 1,
+	})
+	if result.Error != "" {
+		t.Fatalf("scan error: %s", result.Error)
+	}
+
+	items := svc.GetResults(GetResultsOptions{Limit: 10})
+	if len(items) < 2 {
+		t.Fatalf("butuh minimal 2 item hasil scan, dapat %d", len(items))
+	}
+	ids := []string{items[0].ID, items[1].ID}
+	paths := []string{items[0].Path, items[1].Path}
+
+	// Preview tidak mengubah file.
+	preview := svc.PreviewClean(ids, "permanent")
+	if !preview.Simulated {
+		t.Error("PreviewClean harus Simulated=true")
+	}
+	if preview.Deleted != len(ids) {
+		t.Errorf("preview Deleted = %d, want %d", preview.Deleted, len(ids))
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("preview menghapus file %s: %v", p, err)
+		}
+	}
+
+	// Run simulasi tidak mengubah file dan mengirim event progress/done.
+	var mu sync.Mutex
+	var events []string
+	svc.emit = func(name string, data any) {
+		mu.Lock()
+		events = append(events, name)
+		mu.Unlock()
+	}
+
+	sim := svc.RunClean(append(ids, "id-tak-dikenal"), "permanent", true)
+	if !sim.Simulated {
+		t.Error("RunClean simulate harus Simulated=true")
+	}
+	if sim.Skipped != 1 {
+		t.Errorf("ID tak dikenal harus Skipped=1, dapat %d", sim.Skipped)
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("simulasi menghapus file %s: %v", p, err)
+		}
+	}
+
+	// Run nyata (permanen) di test-root menghapus file.
+	real := svc.RunClean(ids, "permanent", false)
+	if real.Simulated {
+		t.Error("RunClean nyata tidak boleh Simulated")
+	}
+	if real.Deleted != len(ids) {
+		t.Errorf("Deleted = %d, want %d (%+v)", real.Deleted, len(ids), real)
+	}
+	for _, p := range paths {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("file %s masih ada setelah RunClean", p)
+		}
+	}
+
+	// Log harus berada di dalam test-root.
+	logPath := filepath.Join(root, "AppData", "Local", "StorageCleanerPro", "cleaner.log")
+	if data, err := os.ReadFile(logPath); err != nil {
+		t.Errorf("log pembersihan tidak tertulis: %v", err)
+	} else if !strings.Contains(string(data), "mode=permanent") {
+		t.Errorf("isi log tidak sesuai: %s", data)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	hasProgress, hasDone := false, false
+	for _, e := range events {
+		if e == "clean:progress" {
+			hasProgress = true
+		}
+		if e == "clean:done" {
+			hasDone = true
+		}
+	}
+	if !hasProgress || !hasDone {
+		t.Errorf("event clean tidak lengkap: progress=%v done=%v", hasProgress, hasDone)
+	}
+}
+
 func TestAppServiceCancelActiveScan(t *testing.T) {
 	root := makeTestRoot(t, 200)
 	svc := NewAppService(root)

@@ -13,22 +13,26 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"storagecleaner/internal/cleaner"
 	"storagecleaner/internal/model"
 	"storagecleaner/internal/rules"
 	"storagecleaner/internal/safety"
 	"storagecleaner/internal/scanner"
+	"storagecleaner/internal/store"
 	"storagecleaner/internal/winsys"
 )
 
 // AppService adalah service utama yang diekpos ke frontend
 type AppService struct {
 	mu             sync.Mutex
+	cleanMu        sync.Mutex
 	ctx            context.Context
 	cancel         context.CancelFunc
 	walker         *scanner.Walker
 	currentResults map[string]*model.Item // ID -> Item (dibatasi top-N)
 	guard          *safety.Guard
 	rulesLoader    *rules.Loader
+	cleaner        *cleaner.Service
 	testMode       bool
 	testRoot       string
 	emit           func(name string, data any) // hook untuk test; nil = event Wails
@@ -47,13 +51,19 @@ func NewAppService(testRoot string) *AppService {
 		rulesLoader = rules.NewLoader()
 	}
 
+	logger := store.NewLogger(store.DataDir(testRoot))
+
 	return &AppService{
 		ctx:            context.Background(),
 		currentResults: make(map[string]*model.Item),
 		guard:          guard,
 		rulesLoader:    rulesLoader,
-		testMode:       testRoot != "",
-		testRoot:       testRoot,
+		cleaner: &cleaner.Service{
+			Guard:  guard,
+			Logger: logger,
+		},
+		testMode: testRoot != "",
+		testRoot: testRoot,
 	}
 }
 
@@ -602,6 +612,65 @@ func (a *AppService) OpenInExplorer(itemID string) error {
 	}
 	_ = cmd.Process.Release()
 	return nil
+}
+
+// CleanProgressEvent adalah event progres pembersihan
+type CleanProgressEvent struct {
+	ItemID     string
+	Path       string
+	Status     string
+	Reason     string
+	FreedBytes int64
+	Index      int
+	Total      int
+}
+
+// CleanDoneEvent adalah event selesai pembersihan
+type CleanDoneEvent struct {
+	Report model.CleanReport
+}
+
+// resolveItem menerjemahkan ID dari UI menjadi Item hasil scan.
+func (a *AppService) resolveItem(id string) (*model.Item, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	item, ok := a.currentResults[id]
+	return item, ok
+}
+
+// PreviewClean memvalidasi apa yang akan dihapus berdasarkan ID tanpa mengubah apa pun.
+func (a *AppService) PreviewClean(ids []string, mode string) model.CleanReport {
+	a.cleanMu.Lock()
+	defer a.cleanMu.Unlock()
+	return a.cleaner.PreviewClean(ids, mode, a.resolveItem)
+}
+
+// RunClean menjalankan pembersihan berdasarkan ID item.
+// mode: "recycle" (default) atau "permanent"; simulate=true tidak mengubah file.
+func (a *AppService) RunClean(ids []string, mode string, simulate bool) model.CleanReport {
+	a.cleanMu.Lock()
+	defer a.cleanMu.Unlock()
+
+	a.cleaner.OnProgress = func(p cleaner.Progress) {
+		a.emitEvent("clean:progress", CleanProgressEvent{
+			ItemID:     p.ItemID,
+			Path:       p.Path,
+			Status:     p.Status,
+			Reason:     p.Reason,
+			FreedBytes: p.FreedBytes,
+			Index:      p.Index,
+			Total:      p.Total,
+		})
+	}
+	defer func() { a.cleaner.OnProgress = nil }()
+
+	report := a.cleaner.RunClean(ids, cleaner.Options{
+		Mode:     mode,
+		Simulate: simulate,
+	}, a.resolveItem)
+
+	a.emitEvent("clean:done", CleanDoneEvent{Report: report})
+	return report
 }
 
 // GetTestMode mengembalikan status mode uji

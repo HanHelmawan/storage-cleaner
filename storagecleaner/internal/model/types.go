@@ -53,7 +53,7 @@ type ScanProgress struct {
 type CleanDetail struct {
 	ItemID string
 	Path   string
-	Status string // "success", "skipped", "failed"
+	Status string // "success", "skipped", "failed", "simulated"
 	Reason string
 }
 
