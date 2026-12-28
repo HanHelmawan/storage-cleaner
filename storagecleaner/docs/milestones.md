@@ -93,12 +93,12 @@ Ukuran usaha: **S** kecil, **M** sedang, **L** besar.
 **Tujuan:** fitur hapus bekerja dengan semua pengaman, hanya diuji di lingkungan terkunci.
 
 **Tugas**
-- [ ] `internal/winsys`: pemeriksaan proses berjalan, Recycle Bin (`SHFileOperation`/`IFileOperation`), kosongkan Recycle Bin.
-- [ ] `internal/cleaner`: `PreviewClean` dan `RunClean`; terima **ID**, bukan path; validasi ulang dengan guard saat eksekusi; simulasi; file terkunci dilewati dan dilaporkan; laporan akhir.
-- [ ] `internal/store`: log aksi (`cleaner.log`).
-- [ ] Frontend: layar **Tinjau**, konfirmasi, progres pembersihan, ringkasan hasil; tombol hapus permanen butuh konfirmasi eksplisit.
-- [ ] Simulasi **aktif secara default**.
-- [ ] Test integrasi di `testdata/` untuk semua kriteria penerimaan di `prd.md` bagian 11.
+- [x] `internal/winsys`: pemeriksaan proses berjalan, Recycle Bin (`SHFileOperation`/`IFileOperation`), kosongkan Recycle Bin.
+- [x] `internal/cleaner`: `PreviewClean` dan `RunClean`; terima **ID**, bukan path; validasi ulang dengan guard saat eksekusi; simulasi; file terkunci dilewati dan dilaporkan; laporan akhir.
+- [x] `internal/store`: log aksi (`cleaner.log`).
+- [x] Frontend: layar **Tinjau**, konfirmasi, progres pembersihan, ringkasan hasil; tombol hapus permanen butuh konfirmasi eksplisit.
+- [x] Simulasi **aktif secara default**.
+- [x] Test integrasi di `testdata/` untuk semua kriteria penerimaan di `prd.md` bagian 11.
 
 **Prompt Antigravity**
 > Kerjakan M3 saja. Buat `internal/cleaner` dengan `PreviewClean`/`RunClean` yang menerima ID item, memanggil guard saat eksekusi, mendukung simulasi dan Recycle Bin. Tulis test integrasi di `testdata/` dengan `--test-root` untuk: simulasi tidak mengubah apa pun, ID tak dikenal ditolak, path terlindungi ditolak walau dikirim manual, file terkunci dilewati. Jangan menguji pada data nyata.
@@ -167,7 +167,7 @@ Ukuran usaha: **S** kecil, **M** sedang, **L** besar.
 |---|---|---|---|---|---|---|
 | M1 | 0.00s (quick) | 0.01s (382 files testdata) | ~10 MB | ~15 MB | ~12 MB (est) | Scanner Go paralel lebih cepat & aman vs PowerShell; pembatalan <1s teruji |
 | M2 | 0.08 s (641 file proyek via `scancli`, read-only) | 4.4 ms (300 file testdata) | 17.9 MB working set / 48.6 MB private (server mode, tanpa WebView2) | Heap scan 1.5 MB (300 file, Go heap) | 10.45 MiB (production, `-tags production -trimpath -ldflags="-w -s -H windowsgui"`) | Phase 1–3 selesai: guard lintas drive (98 subtest), quick+deep phase bounded top-N, kategori segmen, CI build+test frontend & Go, 12 target rules nyata termuat. RAM GUI (WebView2) masih perlu ukur manual di Task Manager. |
-| M3 | | | | | | |
+| M3 | 0.05 s (read-only scan proyek) | 8 ms (300 file testdata) | ~18 MB working set | Heap ~1.5 MB | ~11 MiB (dengan cleaner) | Guard dipanggil ulang saat eksekusi, simulasi default, Recycle Bin via SHFileOperation, file terkunci dilewati per-file, proses berjalan dilewati, log `cleaner.log` di data dir/test-root; 9 unit test cleaner + test integrasi AppService (`--test-root`). Percobaan data nyata (simulasi + 1 target recycle) perlu manual. |
 | M4 | | | | | | |
 | M5 | | | | | | |
 
