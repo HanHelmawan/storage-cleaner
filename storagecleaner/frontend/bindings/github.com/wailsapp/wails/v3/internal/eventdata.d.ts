@@ -5,10 +5,18 @@
 // @ts-ignore: Unused imports
 import type { Events } from "@wailsio/runtime";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import type * as main$0 from "../../../../../storagecleaner/models.js";
+
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
-            "time": string;
+            "clean:done": main$0.CleanDoneEvent;
+            "clean:progress": main$0.CleanProgressEvent;
+            "scan:done": main$0.ScanDoneEvent;
+            "scan:items": main$0.ScanItemsEvent;
+            "scan:progress": main$0.ScanProgressEvent;
         }
     }
 }

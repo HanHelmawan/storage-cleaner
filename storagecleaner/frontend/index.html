@@ -1,60 +1,206 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 <head>
-    <meta charset="UTF-8"/>
-    <link rel="icon" type="image/svg+xml" href="/wails.png"/>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
-    <link rel="stylesheet" href="/style.css"/>
-    <title>Wails App</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Storage Cleaner</title>
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/layout.css" />
+  <link rel="stylesheet" href="/styles/components.css" />
 </head>
 <body>
-<!-- Fixed full-bleed background layer (avoids background-attachment:fixed, which
-     is broken in iOS WKWebView). The image swaps to a portrait crop on mobile. -->
-<div class="bg" aria-hidden="true"></div>
-
-<main class="container">
-    <header class="brand">
-        <a class="brand-mark" data-wml-openURL="https://v3.wails.io" aria-label="Wails website">
-            <img src="/wails.png" class="brand-logo" alt="Wails logo"/>
+  <!-- Main layout container -->
+  <div class="app-layout">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h1 class="sidebar-title">Storage Cleaner</h1>
+      </div>
+      <nav class="sidebar-nav">
+        <a href="#" class="nav-item active" data-page="dashboard" onclick="return false;">
+          <span>📊 Dasbor</span>
         </a>
-        <a class="brand-badge" data-wml-openURL="https://www.typescriptlang.org/" aria-label="TypeScript">
-            <img src="/typescript.svg" alt="TypeScript logo"/>
+        <a href="#" class="nav-item" data-page="explore" onclick="return false;">
+          <span>📁 Jelajah File</span>
         </a>
-    </header>
-
-    <h1 class="title"><span class="title-accent">Wails +</span> <span class="title-name"><span class="title-name-text">TypeScript</span></span></h1>
-    <p class="subtitle">Build beautiful cross-platform apps with Go and TypeScript.</p>
-
-    <div class="greet">
-        <div class="input-box" id="input">
-            <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-            <input aria-label="input" class="input" id="name" type="text" placeholder="Your name" autocomplete="off"/>
-            <button aria-label="greet-btn" id="greet" class="btn">Greet
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
-            </button>
+        <a href="#" class="nav-item" data-page="large" onclick="return false;">
+          <span>📈 File Besar</span>
+        </a>
+      </nav>
+      <div class="sidebar-footer">
+        <div id="test-mode-banner" style="display: none;" class="banner-test">
+          🧪 MODE UJI
         </div>
+      </div>
+    </aside>
+
+    <!-- Main content -->
+    <main class="main-content">
+      <!-- Header -->
+      <header class="header">
+        <div class="header-left">
+          <h1 id="page-title">Dasbor Penyimpanan</h1>
+          <p id="page-desc" class="text-muted">Lihat penggunaan disk dan hapus file sampah</p>
+        </div>
+        <div class="header-right">
+          <button id="rescan-btn" class="btn btn-primary">🔄 Pindai Ulang</button>
+        </div>
+      </header>
+
+      <!-- Content area - Dashboard Page -->
+      <div id="page-dashboard" class="page-content" style="display: block;">
+        <!-- Drives section -->
+        <section class="drives-section">
+          <h2>Ringkasan Penyimpanan</h2>
+          <div id="drives-container" class="drives-grid">
+            <!-- Drive cards populated by JS -->
+          </div>
+        </section>
+
+        <!-- Visualization -->
+        <div class="viz-container">
+          <section class="viz-section">
+            <h3>Distribusi Kategori</h3>
+            <div id="donut-container" class="donut-wrapper">
+              <svg id="donut-svg" width="250" height="250" viewBox="0 0 250 250"></svg>
+              <div id="donut-legend" class="donut-legend"></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Files section -->
+        <section class="files-section">
+          <h2>File dan Folder Terbesar</h2>
+          <div id="files-table-container" class="table-wrapper">
+            <table id="files-table" class="files-table">
+              <thead>
+                <tr>
+                  <th style="width: 40px;"><input type="checkbox" id="select-all" /></th>
+                  <th>Nama</th>
+                  <th>Terakhir Diubah</th>
+                  <th style="width: 120px;">Ukuran</th>
+                  <th style="width: 40px;"></th>
+                </tr>
+              </thead>
+              <tbody id="files-tbody">
+                <!-- Rows populated by JS -->
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Progress bar (hidden by default) -->
+        <div id="scan-progress-container" class="scan-progress-container" style="display: none;">
+          <div class="progress-info">
+            <span id="progress-text">Memindai...</span>
+            <span id="progress-percent">0%</span>
+          </div>
+          <div class="progress-bar-wrapper">
+            <div id="progress-bar" class="progress-bar"></div>
+          </div>
+          <button id="cancel-scan-btn" class="btn btn-secondary">Batalkan</button>
+        </div>
+      </div>
+
+      <!-- Explore Page -->
+      <div id="page-explore" class="page-content" style="display: none;">
+        <section class="page-section">
+          <h2>Jelajah File</h2>
+          <p class="text-muted">Fitur ini akan segera hadir di M3</p>
+          <p style="margin-top: 20px; padding: 20px; background-color: #f0f0f0; border-radius: 8px;">
+            Gunakan menu folder browser untuk menjelajahi file per kategori
+          </p>
+        </section>
+      </div>
+
+      <!-- Large Files Page -->
+      <div id="page-large" class="page-content" style="display: none;">
+        <section class="page-section">
+          <h2>File Besar</h2>
+          <p class="text-muted">File dan folder dengan ukuran terbesar</p>
+          <div id="large-files-table-container" class="table-wrapper">
+            <table class="files-table">
+              <thead>
+                <tr>
+                  <th style="width: 40px;"><input type="checkbox" id="select-all-large" /></th>
+                  <th>Nama</th>
+                  <th>Terakhir Diubah</th>
+                  <th style="width: 120px;">Ukuran</th>
+                  <th style="width: 40px;"></th>
+                </tr>
+              </thead>
+              <tbody id="large-files-tbody">
+                <tr><td colspan="5" class="text-muted">Lakukan pindai untuk melihat file besar</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- Action bar (bottom) -->
+      <div id="action-bar" class="action-bar" style="display: none;">
+        <span id="selection-info"></span>
+        <div class="action-buttons">
+          <button id="review-btn" class="btn btn-secondary">Tinjau</button>
+          <button id="recycle-btn" class="btn btn-secondary">Pindah ke Recycle Bin</button>
+          <button id="permanent-btn" class="btn btn-danger">Hapus Permanen</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Modal Tinjau / Progres / Ringkasan pembersihan -->
+  <div id="clean-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="review-title">
+      <!-- Panel Tinjau -->
+      <div id="review-panel">
+        <h2 id="review-title">Tinjau Sebelum Membersihkan</h2>
+        <p id="review-summary" class="text-muted"></p>
+        <div class="review-mode-box">
+          <label class="review-option">
+            <input type="checkbox" id="simulate-checkbox" checked />
+            <span>Simulasi saja (tidak menghapus file apa pun)</span>
+          </label>
+          <div id="review-mode-info" class="text-muted"></div>
+        </div>
+        <div id="review-list" class="review-list"></div>
+        <div id="permanent-confirm-wrap" class="permanent-confirm" style="display: none;">
+          <label class="review-option">
+            <input type="checkbox" id="permanent-confirm-checkbox" />
+            <span>Saya paham file yang dipilih akan dihapus permanen dan tidak bisa dipulihkan.</span>
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button id="review-cancel-btn" class="btn btn-secondary">Batal</button>
+          <button id="review-confirm-btn" class="btn btn-primary">Mulai Simulasi</button>
+        </div>
+      </div>
+
+      <!-- Panel Progres -->
+      <div id="clean-progress-panel" style="display: none;">
+        <h2>Membersihkan...</h2>
+        <div class="progress-info">
+          <span id="clean-progress-text">Memulai...</span>
+          <span id="clean-progress-percent">0%</span>
+        </div>
+        <div class="progress-bar-wrapper">
+          <div id="clean-progress-bar" class="progress-bar" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Panel Ringkasan -->
+      <div id="clean-summary-panel" style="display: none;">
+        <h2 id="clean-summary-title">Selesai</h2>
+        <p id="clean-summary-note" class="text-muted"></p>
+        <div id="clean-summary-stats" class="clean-summary-stats"></div>
+        <div id="clean-details-list" class="review-list"></div>
+        <div class="modal-actions">
+          <button id="clean-close-btn" class="btn btn-primary">Tutup</button>
+        </div>
+      </div>
     </div>
-</main>
+  </div>
 
-<hr class="footer-divider"/>
-<footer class="footer">
-    <span class="footer-version"><span id="version">v3</span></span>
-    <span class="footer-time">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-        <span id="time">Listening for Time event...</span>
-    </span>
-    <a class="footer-docs" data-wml-openURL="https://v3.wails.io" aria-label="Wails documentation">Docs
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
-    </a>
-</footer>
-
-<!-- Toast: shows the greeting returned by the Go backend (overlay, so it never
-     reflows the layout). -->
-<div class="toast" id="toast" role="status" aria-live="polite">
-    <span class="toast-label">From Go</span>
-    <span aria-label="result" class="toast-msg" id="result"></span>
-</div>
-
-<script type="module" src="/src/main.js"></script>
+  <script type="module" src="/src/main.js"></script>
 </body>
 </html>

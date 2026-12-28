@@ -13,3 +13,5 @@ build/android/.gradle/
 build/android/build/
 testdata/
 *.log
+
+*.exe

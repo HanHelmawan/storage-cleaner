@@ -2,9 +2,8 @@ package main
 
 import (
 	"embed"
-
+	"flag"
 	"log"
-	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -18,27 +17,30 @@ import (
 var assets embed.FS
 
 func init() {
-	// Register a custom event whose associated data type is string.
-	// This is not required, but the binding generator will pick up registered events
-	// and provide a strongly typed JS/TS API for them.
-	application.RegisterEvent[string]("time")
+	// Register custom events for strong typing
+	application.RegisterEvent[ScanProgressEvent]("scan:progress")
+	application.RegisterEvent[ScanDoneEvent]("scan:done")
+	application.RegisterEvent[ScanItemsEvent]("scan:items")
+	application.RegisterEvent[CleanProgressEvent]("clean:progress")
+	application.RegisterEvent[CleanDoneEvent]("clean:done")
 }
 
 // main function serves as the application's entry point. It initializes the application, creates a window,
-// and starts a goroutine that emits a time-based event every second. It subsequently runs the application and
-// logs any error that might occur.
+// and starts the Wails event system.
 func main() {
+	// Parse flags
+	testRoot := flag.String("test-root", "", "Root folder untuk mode test")
+	flag.Parse()
+
+	// Create AppService
+	appService := NewAppService(*testRoot)
 
 	// Create a new Wails application by providing the necessary options.
-	// Variables 'Name' and 'Description' are for application metadata.
-	// 'Assets' configures the asset server with the 'FS' variable pointing to the frontend files.
-	// 'Bind' is a list of Go struct instances. The frontend has access to the methods of these instances.
-	// 'Mac' options tailor the application when running an macOS.
 	app := application.New(application.Options{
-		Name:        "storagecleaner",
-		Description: "A demo of using raw HTML & CSS",
+		Name:        "Storage Cleaner",
+		Description: "Pembersih disk aman untuk Windows",
 		Services: []application.Service{
-			application.NewService(&GreetService{}),
+			application.NewService(appService),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -48,40 +50,21 @@ func main() {
 		},
 	})
 
-	// Create a new window with the necessary options.
-	// 'Title' is the title of the window.
-	// 'Mac' options tailor the window when running on macOS.
-	// 'BackgroundColour' is the background colour of the window.
-	// 'URL' is the URL that will be loaded into the webview.
+	// Create a new window
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: "Window 1",
-		// Window sized to the golden ratio (1000 / 618 ≈ 1.618).
-		Width:  1000,
-		Height: 618,
-		Mac: application.MacWindow{
-			InvisibleTitleBarHeight: 50,
-			Backdrop:                application.MacBackdropTranslucent,
-			TitleBar:                application.MacTitleBarHiddenInset,
-		},
-		BackgroundColour: application.NewRGB(6, 7, 15),
+		Title:            "Storage Cleaner",
+		Width:            1400,
+		Height:           900,
+		BackgroundColour: application.NewRGB(244, 246, 245),
 		URL:              "/",
 	})
 
-	// Create a goroutine that emits an event containing the current time every second.
-	// The frontend can listen to this event and update the UI accordingly.
-	go func() {
-		for {
-			now := time.Now().Format(time.RFC1123)
-			app.Event.Emit("time", now)
-			time.Sleep(time.Second)
-		}
-	}()
+	if *testRoot != "" {
+		log.Printf("MODE UJI aktif: %s", *testRoot)
+	}
 
 	// Run the application. This blocks until the application has been exited.
-	err := app.Run()
-
-	// If an error occurred while running the application, log it and exit.
-	if err != nil {
+	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
 }

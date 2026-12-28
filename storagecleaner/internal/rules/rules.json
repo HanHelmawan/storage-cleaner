@@ -1,0 +1,188 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "id": "user-temp",
+      "name": "File sementara (Temp pengguna)",
+      "paths": ["%TEMP%"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "File sementara. File yang sedang dipakai dilewati otomatis (normal).",
+      "processes": []
+    },
+    {
+      "id": "windows-temp",
+      "name": "File sementara Windows",
+      "paths": ["%SystemRoot%\\Temp"],
+      "kind": "contents",
+      "risk": "safe",
+      "needsAdmin": true,
+      "note": "Folder Temp milik Windows."
+    },
+    {
+      "id": "windows-wer",
+      "name": "Laporan error Windows (WER)",
+      "paths": ["%ProgramData%\\Microsoft\\Windows\\WER"],
+      "kind": "contents",
+      "risk": "safe",
+      "needsAdmin": true,
+      "note": "Laporan crash lama. Dapat diisi ulang oleh sistem."
+    },
+    {
+      "id": "crash-dump",
+      "name": "Crash dump aplikasi",
+      "paths": ["%LOCALAPPDATA%\\CrashDumps"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Berkas crash lama dari aplikasi."
+    },
+    {
+      "id": "npm-cache",
+      "name": "Cache npm",
+      "paths": ["%LOCALAPPDATA%\\npm-cache"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Terisi lagi otomatis saat npm install.",
+      "processes": ["node", "npm"]
+    },
+    {
+      "id": "pip-cache",
+      "name": "Cache pip (Python)",
+      "paths": ["%LOCALAPPDATA%\\pip\\Cache"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Terisi lagi otomatis saat pip install.",
+      "processes": ["python", "pip"]
+    },
+    {
+      "id": "composer-cache",
+      "name": "Cache Composer (PHP)",
+      "paths": ["%LOCALAPPDATA%\\Composer"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Terisi lagi otomatis saat composer install.",
+      "processes": ["php", "composer"]
+    },
+    {
+      "id": "nuget-cache",
+      "name": "Cache NuGet (.NET)",
+      "paths": ["%LOCALAPPDATA%\\NuGet\\v3-cache"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Terisi lagi otomatis saat restore paket."
+    },
+    {
+      "id": "directx-cache",
+      "name": "Cache shader DirectX",
+      "paths": ["%LOCALAPPDATA%\\D3DSCache"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Dibuat ulang otomatis oleh Windows/game saat dijalankan."
+    },
+    {
+      "id": "amd-cache",
+      "name": "Cache shader AMD",
+      "paths": ["%LOCALAPPDATA%\\AMD\\DxCache"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Dibuat ulang otomatis oleh driver AMD."
+    },
+    {
+      "id": "arduino-staging",
+      "name": "Sisa unduhan Arduino (staging)",
+      "paths": ["%LOCALAPPDATA%\\Arduino15\\staging\\packages"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "File zip sisa unduhan board. Diunduh ulang jika perlu.",
+      "processes": ["Arduino IDE", "arduino"]
+    },
+    {
+      "id": "steam-htmlcache",
+      "name": "Cache HTML Steam",
+      "paths": ["%LOCALAPPDATA%\\Steam\\htmlcache"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Cache tampilan toko Steam.",
+      "processes": ["steam", "steamwebhelper"]
+    },
+    {
+      "id": "vscode-cache",
+      "name": "Cache VS Code",
+      "paths": [
+        "%APPDATA%\\Code\\Cache",
+        "%APPDATA%\\Code\\CachedData",
+        "%APPDATA%\\Code\\Code Cache",
+        "%APPDATA%\\Code\\GPUCache",
+        "%APPDATA%\\Code\\logs"
+      ],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Pengaturan & ekstensi tidak terhapus.",
+      "processes": ["Code"]
+    },
+    {
+      "id": "discord-cache",
+      "name": "Cache Discord",
+      "paths": [
+        "%APPDATA%\\discord\\Cache",
+        "%APPDATA%\\discord\\Code Cache",
+        "%APPDATA%\\discord\\GPUCache"
+      ],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Cache saja; login dan pengaturan tidak terhapus.",
+      "processes": ["Discord"]
+    },
+    {
+      "id": "chrome-cache-default",
+      "name": "Cache Chrome (profil Default)",
+      "paths": [
+        "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Cache",
+        "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Code Cache",
+        "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\GPUCache"
+      ],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Cache saja; login, bookmark, password TIDAK terhapus.",
+      "processes": ["chrome"]
+    },
+    {
+      "id": "edge-cache-default",
+      "name": "Cache Edge (profil Default)",
+      "paths": [
+        "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Cache",
+        "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\Code Cache",
+        "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\Default\\GPUCache"
+      ],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Cache saja; login, bookmark, password TIDAK terhapus.",
+      "processes": ["msedge"]
+    },
+    {
+      "id": "wu-download-cache",
+      "name": "Cache Windows Update (WUDownloadCache)",
+      "paths": ["C:\\WUDownloadCache"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Cache unduhan update Windows. Dibuat ulang otomatis."
+    },
+    {
+      "id": "deliveryoptimization",
+      "name": "Cache Windows Update (DeliveryOptimization)",
+      "paths": ["C:\\DeliveryOptimization"],
+      "kind": "contents",
+      "risk": "safe",
+      "note": "Cache pengiriman update Windows. Dibuat ulang otomatis."
+    },
+    {
+      "id": "recyclebin",
+      "name": "Recycle Bin (C:)",
+      "paths": ["C:\\$Recycle.Bin"],
+      "kind": "recyclebin",
+      "risk": "review",
+      "note": "Sampah Recycle Bin. Setelah dikosongkan tidak bisa dikembalikan.",
+      "processes": []
+    }
+  ]
+}
