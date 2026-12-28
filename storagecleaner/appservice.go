@@ -1,0 +1,398 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"storagecleaner/internal/model"
+	"storagecleaner/internal/rules"
+	"storagecleaner/internal/safety"
+	"storagecleaner/internal/scanner"
+	"storagecleaner/internal/winsys"
+)
+
+// AppService adalah service utama yang diekpos ke frontend
+type AppService struct {
+	mu             sync.Mutex
+	ctx            context.Context
+	cancel         context.CancelFunc
+	walker         *scanner.Walker
+	currentResults map[string]*model.Item // ID -> Item (dibatasi top-N)
+	guard          *safety.Guard
+	rulesLoader    *rules.Loader
+	testMode       bool
+	testRoot       string
+	emit           func(name string, data any) // hook untuk test; nil = event Wails
+}
+
+// NewAppService membuat service baru
+func NewAppService(testRoot string) *AppService {
+	var guard *safety.Guard
+	var rulesLoader *rules.Loader
+
+	if testRoot != "" {
+		guard = safety.NewGuardWithTestRoot(testRoot)
+		rulesLoader = rules.NewLoaderWithTestRoot(testRoot)
+	} else {
+		guard = safety.NewGuard()
+		rulesLoader = rules.NewLoader()
+	}
+
+	return &AppService{
+		ctx:            context.Background(),
+		currentResults: make(map[string]*model.Item),
+		guard:          guard,
+		rulesLoader:    rulesLoader,
+		testMode:       testRoot != "",
+		testRoot:       testRoot,
+	}
+}
+
+// emitEvent mengirim event ke UI. Di test, emitter bisa diganti lewat field emit.
+func (a *AppService) emitEvent(name string, data any) {
+	if a.emit != nil {
+		a.emit(name, data)
+		return
+	}
+	if app := application.Get(); app != nil {
+		app.Event.Emit(name, data)
+	}
+}
+
+// ListDrives mengembalikan daftar drive fixed
+func (a *AppService) ListDrives() ([]model.DriveInfo, error) {
+	return winsys.GetDrives()
+}
+
+// StartScanOptions adalah opsi untuk StartScan
+type StartScanOptions struct {
+	Drive       string // "C", "D", dll.
+	PhaseQuick  bool   // Jalankan fase quick
+	PhaseDeep   bool   // Jalankan fase deep
+	TopNCount   int    // Default 500
+	MinFileSize int64  // Default 100MB
+}
+
+// ScanProgressEvent adalah event progres scan
+type ScanProgressEvent struct {
+	Phase        string
+	FilesScanned int64
+	BytesSeen    int64
+	CurrentDir   string
+	Percentage   int // -1 = belum bisa dihitung (indeterminate)
+}
+
+// ScanDoneEvent adalah event scan selesai
+type ScanDoneEvent struct {
+	Cancelled bool
+	Error     string
+	ItemCount int
+	TotalSize int64
+}
+
+// ScanItemsEvent adalah batch item baru
+type ScanItemsEvent struct {
+	Items []*model.Item
+}
+
+// StartScan memulai scan asinkron
+func (a *AppService) StartScan(opts StartScanOptions) error {
+	a.mu.Lock()
+	if a.walker != nil {
+		a.mu.Unlock()
+		return fmt.Errorf("scan sudah berjalan")
+	}
+
+	if opts.TopNCount <= 0 {
+		opts.TopNCount = 500
+	}
+	if opts.MinFileSize <= 0 {
+		opts.MinFileSize = 100 * 1024 * 1024 // 100MB
+	}
+
+	// Setup context untuk cancel
+	a.ctx, a.cancel = context.WithCancel(context.Background())
+	walker := scanner.NewWalker(a.ctx, 0) // 0 = auto (NumCPU-1)
+	a.walker = walker
+	a.currentResults = make(map[string]*model.Item)
+	ctx := a.ctx
+	a.mu.Unlock()
+
+	// Jalankan scan di goroutine agar UI tidak membeku
+	go a.runScan(ctx, walker, opts)
+
+	return nil
+}
+
+// scanRoot menentukan folder yang dipindai.
+// Di mode uji, scan selalu diarahkan ke test-root agar guard mengizinkannya.
+func (a *AppService) scanRoot(opts StartScanOptions) string {
+	if a.testRoot != "" {
+		return a.testRoot
+	}
+
+	drive := strings.ToUpper(strings.TrimSpace(opts.Drive))
+	drive = strings.TrimSuffix(drive, "\\")
+	drive = strings.TrimSuffix(drive, ":")
+	if len(drive) != 1 || drive[0] < 'A' || drive[0] > 'Z' {
+		drive = "C"
+	}
+	return drive + ":\\"
+}
+
+// scanTargetBytes mengembalikan jumlah byte terpakai pada drive target,
+// dipakai untuk menghitung persentase progres. 0 = tidak diketahui.
+func (a *AppService) scanTargetBytes(root string) int64 {
+	if a.testRoot != "" {
+		return 0
+	}
+
+	drives, err := winsys.GetDrives()
+	if err != nil {
+		return 0
+	}
+	for _, d := range drives {
+		if strings.HasPrefix(strings.ToLower(root), strings.ToLower(d.Letter)+":") {
+			return d.UsedBytes
+		}
+	}
+	return 0
+}
+
+// runScan adalah internal function yang menjalankan scan
+func (a *AppService) runScan(ctx context.Context, walker *scanner.Walker, opts StartScanOptions) {
+	defer func() {
+		a.mu.Lock()
+		a.walker = nil
+		a.cancel = nil
+		a.mu.Unlock()
+	}()
+
+	rootPath := a.scanRoot(opts)
+
+	// Validasi path
+	if err := a.guard.Check(rootPath); err != nil {
+		a.emitEvent("scan:done", ScanDoneEvent{
+			Error: fmt.Sprintf("Path tidak aman: %v", err),
+		})
+		return
+	}
+
+	// Mulai scan
+	filesChan, errorsChan, err := walker.Walk(rootPath)
+	if err != nil {
+		a.emitEvent("scan:done", ScanDoneEvent{
+			Error: fmt.Sprintf("Scan error: %v", err),
+		})
+		return
+	}
+
+	topN := scanner.NewTopN(opts.TopNCount)
+	categorizer := scanner.NewCategorizer()
+	targetBytes := a.scanTargetBytes(rootPath)
+
+	// Throttle: progres dan batch item dikirim maksimal ~10x/detik.
+	progressTicker := time.NewTicker(100 * time.Millisecond)
+	defer progressTicker.Stop()
+
+	var pendingItems []*model.Item
+
+	flushItems := func() {
+		if len(pendingItems) == 0 {
+			return
+		}
+		a.emitEvent("scan:items", ScanItemsEvent{Items: pendingItems})
+		pendingItems = nil
+	}
+
+	// pruneResults membatasi currentResults ke top-N (aturan: jangan simpan semua file).
+	pruneResults := func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if len(a.currentResults) <= opts.TopNCount*2 {
+			return
+		}
+		items := make([]*model.Item, 0, len(a.currentResults))
+		for _, item := range a.currentResults {
+			items = append(items, item)
+		}
+		sort.Slice(items, func(i, j int) bool {
+			return items[i].SizeBytes > items[j].SizeBytes
+		})
+		for _, item := range items[opts.TopNCount:] {
+			delete(a.currentResults, item.ID)
+		}
+	}
+
+scanLoop:
+	for {
+		select {
+		case file, ok := <-filesChan:
+			if !ok {
+				filesChan = nil
+				break
+			}
+			if file == nil {
+				continue
+			}
+
+			// Add ke top-N
+			topN.Add(file.Path, file.Name, file.SizeBytes, file.Hidden, file.LastModUnix)
+
+			// Categorize
+			category := categorizer.Categorize(file.Path, file.Name, file.SizeBytes)
+
+			// Create item (UI hanya menerima ID untuk aksi; path hanya tampilan)
+			item := &model.Item{
+				ID:          file.ID,
+				Name:        file.Name,
+				Path:        file.Path,
+				Kind:        "file",
+				SizeBytes:   file.SizeBytes,
+				Risk:        model.RiskReview,
+				Category:    category,
+				Hidden:      file.Hidden,
+				LastModUnix: file.LastModUnix,
+			}
+
+			a.mu.Lock()
+			a.currentResults[item.ID] = item
+			a.mu.Unlock()
+
+			pendingItems = append(pendingItems, item)
+
+		case _, ok := <-errorsChan:
+			if !ok {
+				errorsChan = nil
+			}
+
+		case <-progressTicker.C:
+			flushItems()
+			pruneResults()
+
+			files, bytes := walker.Stats()
+			percentage := -1
+			if targetBytes > 0 {
+				percentage = int(bytes * 100 / targetBytes)
+				if percentage > 99 {
+					percentage = 99
+				}
+			}
+			a.emitEvent("scan:progress", ScanProgressEvent{
+				Phase:        "deep",
+				FilesScanned: files,
+				BytesSeen:    bytes,
+				Percentage:   percentage,
+			})
+
+		case <-ctx.Done():
+			a.emitEvent("scan:done", ScanDoneEvent{Cancelled: true})
+			return
+		}
+
+		if filesChan == nil && errorsChan == nil {
+			break scanLoop
+		}
+	}
+
+	// Emit sisa batch
+	flushItems()
+	pruneResults()
+
+	// Emit final stats
+	_, bytes := walker.Stats()
+	a.mu.Lock()
+	itemCount := len(a.currentResults)
+	a.mu.Unlock()
+
+	a.emitEvent("scan:done", ScanDoneEvent{
+		ItemCount: itemCount,
+		TotalSize: bytes,
+	})
+}
+
+// CancelScan membatalkan scan yang sedang berjalan
+func (a *AppService) CancelScan() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.cancel == nil {
+		return fmt.Errorf("tidak ada scan yang sedang berjalan")
+	}
+	a.cancel()
+	return nil
+}
+
+// GetResultsOptions adalah opsi untuk GetResults
+type GetResultsOptions struct {
+	Category string // Filter by category: "video", "app", "doc", "cache", "other"
+	SortBy   string // "size", "name", "date"
+	Limit    int    // Default 100
+}
+
+// GetResults mengembalikan items hasil scan
+func (a *AppService) GetResults(opts GetResultsOptions) []*model.Item {
+	a.mu.Lock()
+	results := make([]*model.Item, 0, len(a.currentResults))
+	for _, item := range a.currentResults {
+		if opts.Category != "" && item.Category != opts.Category {
+			continue
+		}
+		results = append(results, item)
+	}
+	a.mu.Unlock()
+
+	switch opts.SortBy {
+	case "name":
+		sort.Slice(results, func(i, j int) bool {
+			return strings.ToLower(results[i].Name) < strings.ToLower(results[j].Name)
+		})
+	case "date":
+		sort.Slice(results, func(i, j int) bool {
+			return results[i].LastModUnix > results[j].LastModUnix
+		})
+	default: // "size" atau kosong
+		sort.Slice(results, func(i, j int) bool {
+			return results[i].SizeBytes > results[j].SizeBytes
+		})
+	}
+
+	if opts.Limit <= 0 {
+		opts.Limit = 100
+	}
+	if len(results) > opts.Limit {
+		results = results[:opts.Limit]
+	}
+
+	return results
+}
+
+// OpenInExplorer membuka file di Explorer. UI hanya mengirim ID, bukan path.
+func (a *AppService) OpenInExplorer(itemID string) error {
+	a.mu.Lock()
+	item, ok := a.currentResults[itemID]
+	a.mu.Unlock()
+
+	if !ok {
+		return fmt.Errorf("item tidak ditemukan: %s", itemID)
+	}
+
+	cmd := exec.Command("explorer.exe", "/select,", item.Path)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("gagal membuka Explorer: %w", err)
+	}
+	_ = cmd.Process.Release()
+	return nil
+}
+
+// GetTestMode mengembalikan status mode uji
+func (a *AppService) GetTestMode() bool {
+	return a.testMode
+}

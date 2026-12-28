@@ -166,7 +166,7 @@ Ukuran usaha: **S** kecil, **M** sedang, **L** besar.
 | Milestone | Waktu quick scan | Waktu deep scan (folder uji) | RAM idle | RAM puncak scan | Ukuran `.exe` | Catatan |
 |---|---|---|---|---|---|---|
 | M1 | 0.00s (quick) | 0.01s (382 files testdata) | ~10 MB | ~15 MB | ~12 MB (est) | Scanner Go paralel lebih cepat & aman vs PowerShell; pembatalan <1s teruji |
-| M2 | | | | | | |
+| M2 | - (fase cepat belum dipisah) | 4.4 ms (300 file testdata) | 17.9 MB working set / 48.6 MB private (server mode, tanpa WebView2) | Heap scan 1.5 MB (300 file, Go heap) | 17.7 MiB | UI responsif; event 100 ms; item dibatch; hasil dibatasi top-N. NFR-01/02 di GUI perlu ukur manual |
 | M3 | | | | | | |
 | M4 | | | | | | |
 | M5 | | | | | | |

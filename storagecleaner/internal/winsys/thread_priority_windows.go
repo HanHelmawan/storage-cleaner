@@ -5,13 +5,11 @@ package winsys
 import (
 	"fmt"
 	"runtime"
-	"syscall"
 
 	"golang.org/x/sys/windows"
 )
 
 var (
-	kernel32           = syscall.NewLazyDLL("kernel32.dll")
 	procSetThreadPriority = kernel32.NewProc("SetThreadPriority")
 )
 
