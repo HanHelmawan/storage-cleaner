@@ -235,13 +235,13 @@ function createDriveCard(drive) {
 
   card.innerHTML = `
     <div class="drive-header">
-      <div class="drive-label">${drive.Letter}: ${drive.Label}</div>
+      <div class="drive-label">${escapeHtml(drive.Letter)}: ${escapeHtml(drive.Label)}</div>
       <div class="drive-status ${statusClass}">
         <span>${statusText}</span>
       </div>
     </div>
     <div class="drive-info">
-      <span>${drive.FileSystem || "NTFS"}</span>
+      <span>${escapeHtml(drive.FileSystem || "NTFS")}</span>
       <span>${formatPercent(drive.UsedPercent)}</span>
     </div>
     <div class="drive-bar">

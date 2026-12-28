@@ -6,26 +6,6 @@
 import * as model$0 from "./internal/model/models.js";
 
 /**
- * CleanDoneEvent adalah event selesai pembersihan
- */
-export interface CleanDoneEvent {
-    "Report": model$0.CleanReport;
-}
-
-/**
- * CleanProgressEvent adalah event progres pembersihan
- */
-export interface CleanProgressEvent {
-    "ItemID": string;
-    "Path": string;
-    "Status": string;
-    "Reason": string;
-    "FreedBytes": number;
-    "Index": number;
-    "Total": number;
-}
-
-/**
  * GetResultsOptions adalah opsi untuk GetResults
  */
 export interface GetResultsOptions {

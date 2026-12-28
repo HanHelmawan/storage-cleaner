@@ -202,6 +202,11 @@ func (a *AppService) scanTargetBytes(root string) int64 {
 // runScan adalah internal function yang menjalankan scan
 func (a *AppService) runScan(ctx context.Context, walker *scanner.Walker, opts StartScanOptions) {
 	defer func() {
+		if r := recover(); r != nil {
+			a.emitEvent("scan:done", ScanDoneEvent{
+				Error: fmt.Sprintf("Terjadi kesalahan internal saat memindai: %v", r),
+			})
+		}
 		a.mu.Lock()
 		a.walker = nil
 		a.cancel = nil
