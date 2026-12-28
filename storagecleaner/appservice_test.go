@@ -169,3 +169,146 @@ func TestAppServiceCancelWithoutScan(t *testing.T) {
 		t.Error("CancelScan tanpa scan harus mengembalikan error")
 	}
 }
+
+// runScanAndWait menjalankan scan dan menunggu scan:done.
+func runScanAndWait(t *testing.T, svc *AppService, opts StartScanOptions) ScanDoneEvent {
+	t.Helper()
+	done := make(chan ScanDoneEvent, 1)
+	svc.emit = func(name string, data any) {
+		if name == "scan:done" {
+			if d, ok := data.(ScanDoneEvent); ok {
+				select {
+				case done <- d:
+				default:
+				}
+			}
+		}
+	}
+	if err := svc.StartScan(opts); err != nil {
+		t.Fatalf("StartScan: %v", err)
+	}
+	select {
+	case result := <-done:
+		return result
+	case <-time.After(15 * time.Second):
+		t.Fatal("timeout menunggu scan:done")
+		return ScanDoneEvent{}
+	}
+}
+
+func TestAppServiceGetResultsSortAndFilter(t *testing.T) {
+	root := makeTestRoot(t, 60)
+	svc := NewAppService(root)
+
+	result := runScanAndWait(t, svc, StartScanOptions{
+		Drive:      "C",
+		PhaseDeep:  true,
+		TopNCount:  100,
+		MinFileSize: 1,
+	})
+	if result.Error != "" {
+		t.Fatalf("scan error: %s", result.Error)
+	}
+
+	// Sort by name harus menaik (case-insensitive).
+	byName := svc.GetResults(GetResultsOptions{SortBy: "name", Limit: 100})
+	for i := 1; i < len(byName); i++ {
+		if strings.ToLower(byName[i-1].Name) > strings.ToLower(byName[i].Name) {
+			t.Errorf("sort by name tidak menaik pada index %d", i)
+			break
+		}
+	}
+
+	// Sort by date harus menurun.
+	byDate := svc.GetResults(GetResultsOptions{SortBy: "date", Limit: 100})
+	for i := 1; i < len(byDate); i++ {
+		if byDate[i-1].LastModUnix < byDate[i].LastModUnix {
+			t.Errorf("sort by date tidak menurun pada index %d", i)
+			break
+		}
+	}
+
+	// Filter by category: hanya item dengan kategori itu.
+	all := svc.GetResults(GetResultsOptions{Limit: 100})
+	if len(all) == 0 {
+		t.Fatal("tidak ada hasil")
+	}
+	cat := all[0].Category
+	filtered := svc.GetResults(GetResultsOptions{Category: cat, Limit: 100})
+	for _, item := range filtered {
+		if item.Category != cat {
+			t.Errorf("filter category gagal: %s != %s", item.Category, cat)
+		}
+	}
+
+	// Filter by risk: hanya item dengan risk itu.
+	risk := string(all[0].Risk)
+	byRisk := svc.GetResults(GetResultsOptions{Risk: risk, Limit: 100})
+	for _, item := range byRisk {
+		if string(item.Risk) != risk {
+			t.Errorf("filter risk gagal: %s != %s", item.Risk, risk)
+		}
+	}
+
+	// Offset pagination: halaman 2 tidak boleh sama dengan halaman 1.
+	page1 := svc.GetResults(GetResultsOptions{Limit: 5, Offset: 0})
+	page2 := svc.GetResults(GetResultsOptions{Limit: 5, Offset: 5})
+	if len(page1) > 0 && len(page2) > 0 && page1[0].ID == page2[0].ID {
+		t.Error("offset pagination tidak bekerja: halaman 1 dan 2 sama")
+	}
+
+	// Offset melebihi jumlah hasil harus mengembalikan slice kosong.
+	empty := svc.GetResults(GetResultsOptions{Limit: 10, Offset: 999999})
+	if len(empty) != 0 {
+		t.Errorf("offset di luar batas harus kosong, dapat %d", len(empty))
+	}
+}
+
+func TestAppServiceItemIDIsOpaque(t *testing.T) {
+	root := makeTestRoot(t, 20)
+	svc := NewAppService(root)
+
+	result := runScanAndWait(t, svc, StartScanOptions{
+		Drive:      "C",
+		PhaseDeep:  true,
+		TopNCount:  50,
+		MinFileSize: 1,
+	})
+	if result.Error != "" {
+		t.Fatalf("scan error: %s", result.Error)
+	}
+
+	results := svc.GetResults(GetResultsOptions{Limit: 100})
+	if len(results) == 0 {
+		t.Fatal("tidak ada hasil")
+	}
+	for _, item := range results {
+		// ID tidak boleh mengandung path mentah (aturan #2).
+		if strings.Contains(item.ID, "\\") || strings.Contains(item.ID, ":") {
+			t.Errorf("ID membocorkan path: %q", item.ID)
+		}
+		if len(item.ID) != 16 {
+			t.Errorf("ID harus 16 hex char, dapat %q (len %d)", item.ID, len(item.ID))
+		}
+	}
+}
+
+func TestAppServiceQuickPhaseOnly(t *testing.T) {
+	root := makeTestRoot(t, 10)
+	svc := NewAppService(root)
+
+	// Quick phase saja: rules targets di test-root mungkin tidak ada,
+	// tapi scan harus selesai tanpa error.
+	result := runScanAndWait(t, svc, StartScanOptions{
+		Drive:      "C",
+		PhaseQuick: true,
+		PhaseDeep:  false,
+		TopNCount:  50,
+	})
+	if result.Error != "" {
+		t.Fatalf("quick phase error: %s", result.Error)
+	}
+	if result.Cancelled {
+		t.Fatal("quick phase dibatalkan tanpa diminta")
+	}
+}
